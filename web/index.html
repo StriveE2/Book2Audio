@@ -1268,10 +1268,15 @@ function viewVoices() {
   const totalVoices = TOTAL_VOICES || VOICES.length;
   const male = VOICES.filter(v => v.gender === 'male').length;
   const female = VOICES.filter(v => v.gender === 'female').length;
+  const measured = VOICES.filter(v => v.f0_measured).length;
   const cards = VOICES.map(v => {
     const isM = v.gender === 'male';
     const a = (v.f0[0] - RANGE.min) / (RANGE.max - RANGE.min) * 100;
     const w = (v.f0[1] - v.f0[0]) / (RANGE.max - RANGE.min) * 100;
+    const f0Note = v.f0_measured
+      ? (' · 实测 ' + Math.round(v.f0_measured) + ' Hz' +
+         (v.f0_ok === false ? '（偏离）' : ''))
+      : '';
     return '<div class="voice">' +
       '<div class="voice-top"><div class="avatar ' + (isM ? 'av-m' : 'av-f') + '">' + v.role[0] + '</div>' +
       '<div><div class="voice-name">' + v.role + '</div>' +
@@ -1281,23 +1286,23 @@ function viewVoices() {
       '<div class="f0"><div class="rail"></div><div class="span" style="left:' + a.toFixed(1) + '%;width:' + w.toFixed(1) + '%"></div></div>' +
       '<div class="voice-foot"><button class="play-btn" data-act="play-voice" data-role="' + v.role + '">' +
       '<svg viewBox="0 0 10 10"><path d="M2 1l6 4-6 4z"/></svg></button>' +
-      '<span style="font-size:11px;color:var(--ink-3)">试听样本</span>' +
+      '<span style="font-size:11px;color:var(--ink-3)">试听' + f0Note + '</span>' +
       '</div></div>';
   }).join('');
 
   return '<div class="page">' +
-    '<div class="page-head"><div><h1>音色库</h1><p>VoiceDesign 生成 · 覆盖 60–330 Hz · 按出场权重排序</p></div>' +
+    '<div class="page-head"><div><h1>音色库</h1><p>VoiceDesign 生成 · 覆盖 60–330 Hz · 全部 ' + totalVoices + ' 个角色</p></div>' +
     '<div class="spacer"></div></div>' +
     '<div class="metrics" style="grid-template-columns:repeat(4,1fr)">' +
       metric('音色总数', String(totalVoices), 'cast.json 全局') +
-      metric('本页载入', String(VOICES.length), '按出场权重排序') +
-      metric('男声', String(male), '载入样本中') +
-      metric('女声', String(female), '载入样本中') +
+      metric('男声', String(male), '全部音色') +
+      metric('女声', String(female), '全部音色') +
+      metric('已实测 F0', String(measured), '已生成过音色') +
     '</div>' +
-    '<div class="section-title">主要角色<span class="spacer"></span>' +
-    '<span style="font-weight:400;color:var(--ink-3);font-size:11px">前 ' + VOICES.length + ' 个</span></div>' +
+    '<div class="section-title">全部角色<span class="spacer"></span>' +
+    '<span style="font-weight:400;color:var(--ink-3);font-size:11px">共 ' + VOICES.length + ' 个</span></div>' +
     '<div class="voice-grid">' + cards + '</div>' +
-    '<div class="note info" style="margin-top:12px">F0 为实测基频区间。年轻男声易系统性上漂至女声区，描述必须给具体身份锚点而非形容词。</div>' +
+    '<div class="note info" style="margin-top:12px">区间条是设计目标；「实测」是 build_cast 生成后择优的基频。年轻男声易系统性上漂至女声区，描述必须给具体身份锚点而非形容词。</div>' +
   '</div>';
 }
 
@@ -1524,9 +1529,9 @@ function castRows() {
 function castVoiceBadge(c) {
   if (c.has_wav) {
     const f0 = c.f0 ? ' ' + Math.round(c.f0) + 'Hz' : '';
-    const bad = c.f0_ok === false;
-    return '<span class="badge ' + (bad ? 'warn' : 'ok') + '">' +
-           (bad ? '偏离区间' : '已有音色') + f0 + '</span>';
+    if (c.voice_ok) return '<span class="badge ok">已确认' + f0 + '</span>';
+    if (c.f0_ok === false) return '<span class="badge warn">偏离区间' + f0 + '</span>';
+    return '<span class="badge ok">已有音色' + f0 + '</span>';
   }
   if (c.in_cast) return '<span class="badge warn">待生成</span>';
   if (c.lines > 0) return '<span class="badge err">缺设计</span>';
@@ -1589,8 +1594,11 @@ function castDetail() {
         '<button class="btn btn-primary" data-act="cast-build">生成音色</button>' +
       '</div>' +
       (c.has_wav
-        ? '<div class="form-actions" style="margin-top:0">' +
+        ? '<div class="form-actions" style="margin-top:10px">' +
           '<button class="btn btn-sm" data-act="cast-play">试听当前音色</button>' +
+          (c.voice_ok
+            ? '<span class="badge ok">音色已确认</span>'
+            : '<button class="btn btn-sm btn-primary" data-act="cast-confirm-voice">确认音色</button>') +
           '<span style="font-size:11px;color:var(--ink-3)">' + escAttr(c.wav_mtime || '') +
           ' · ' + Math.round((c.wav_size || 0) / 1024) + ' KB</span></div>'
         : '') +
@@ -2434,6 +2442,16 @@ document.addEventListener('click', (e) => {
                 '/api/cast/wav?role=' + encodeURIComponent(CAST_SEL));
     return;
   }
+  if (act === 'cast-confirm-voice') {
+    if (!CAST_SEL) return;
+    postJSON('/api/cast/character', {book: CAST.book, name: CAST_SEL, voice_ok: true})
+      .then(r => {
+        toast(r.ok ? '已确认音色：' + CAST_SEL : '确认失败：' + (r.error || ''));
+        return loadCast(CAST.book);
+      })
+      .then(() => render());
+    return;
+  }
 
   if (act === 'play-voice') {
     const role = el.dataset.role || '';
@@ -2574,7 +2592,7 @@ let SETTINGS = null;    // /api/settings 的快照
 let LLM_DRAFT = null;   // 设置页正在编辑但未保存的值（避免测试一次就被重置）
 let LLM_TEST = null;    // 最近一次连接测试的结果
 let ALERTS = null;      // /api/alerts 的快照（配置 + 历史）
-let TOTAL_VOICES = 54;  // cast.json 的音色总数（VOICES 只取前 18 个用于展示）
+let TOTAL_VOICES = 54;  // cast.json 的音色总数（VOICES 全量载入，不再截断）
 let MODELS = null;      // 三个模型权重的检测结果
 let MODEL_ENDPOINT = '';// 当前下载走的源
 let MODEL_TIMER = null; // 下载中的轮询定时器
@@ -2594,9 +2612,10 @@ function applyState(d) {
   }
   if (Array.isArray(d.voices) && d.voices.length) {
     TOTAL_VOICES = d.voices.length;
-    VOICES = d.voices.slice(0, 18).map(v => ({
+    VOICES = d.voices.map(v => ({
       role: v.role, gender: v.gender, age: v.age,
       f0: (v.f0 && v.f0.length === 2) ? v.f0 : [RANGE.min, RANGE.max],
+      f0_measured: v.f0_measured || null, f0_ok: v.f0_ok,
       instruct: v.instruct || '', lead: v.role === '旁白'
     }));
   }

@@ -194,15 +194,26 @@ def job_payload(job):
     }
 
 
+def _selection_f0():
+    """outputs/cast/selection.json 里是 build_cast 实测并择优的基频，比设计区间更能说明成品。"""
+    sel = M.load_json(os.path.join(CAST_OUT, "selection.json"), {}) or {}
+    return sel if isinstance(sel, dict) else {}
+
+
 def voices_payload(limit=54):
     cast = M.load_json(CAST_FILE, {}) or {}
+    sel = _selection_f0()
     out = []
     for v in (cast.get("voices") or [])[:limit]:
+        role = v.get("role")
+        m = sel.get(role) or {}
         out.append({
-            "role": v.get("role"),
+            "role": role,
             "gender": v.get("gender"),
             "age": v.get("age"),
             "f0": v.get("target_f0") or [],
+            "f0_measured": m.get("f0") if isinstance(m, dict) else None,
+            "f0_ok": m.get("ok") if isinstance(m, dict) else None,
             "instruct": v.get("instruct") or "",
             "sample": v.get("sample") or "",
         })
@@ -967,6 +978,7 @@ def cast_payload(book):
             "kind": p.get("kind") or "",
             "note": p.get("note") or "",
             "confirmed": role in plan,
+            "voice_ok": bool(p.get("voice_ok")) if isinstance(p, dict) else False,
             "in_cast": bool(v),
             "has_wav": bool(w),
             "wav_size": w.get("size") or 0,
@@ -984,6 +996,7 @@ def cast_payload(book):
                 "name": role, "mention": 0, "speech": 0, "chapters": 0, "lines": n,
                 "gender": (v or {}).get("gender") or "", "age": (v or {}).get("age") or "",
                 "kind": "", "note": "", "confirmed": role in plan,
+                "voice_ok": bool((plan.get(role) or {}).get("voice_ok")) if isinstance(plan.get(role), dict) else False,
                 "in_cast": bool(v), "has_wav": bool(w), "wav_size": w.get("size") or 0,
                 "wav_mtime": w.get("mtime") or "", "f0": w.get("f0"), "f0_ok": w.get("ok"),
             })
@@ -1001,7 +1014,8 @@ def cast_payload(book):
             "gender": p.get("gender") or (v or {}).get("gender") or "",
             "age": p.get("age") or (v or {}).get("age") or "",
             "kind": p.get("kind") or "", "note": p.get("note") or "",
-            "confirmed": True, "in_cast": bool(v), "has_wav": bool(w),
+            "confirmed": True, "voice_ok": bool(p.get("voice_ok")),
+            "in_cast": bool(v), "has_wav": bool(w),
             "wav_size": w.get("size") or 0, "wav_mtime": w.get("mtime") or "",
             "f0": w.get("f0"), "f0_ok": w.get("ok"),
         })
@@ -1452,6 +1466,8 @@ class Handler(BaseHTTPRequestHandler):
                 if "age" in body:
                     age = str(body.get("age") or "").strip()
                     entry["age"] = int(age) if age.isdigit() else ""
+                if "voice_ok" in body:
+                    entry["voice_ok"] = bool(body.get("voice_ok"))
                 plan[role] = entry
                 save_plan(book, plan)
                 self._json({"ok": True, "character": entry})
