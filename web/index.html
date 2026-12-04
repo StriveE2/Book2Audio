@@ -462,7 +462,7 @@ input[type=range]::-webkit-slider-thumb{
   display:grid;place-items:center;cursor:pointer;flex:0 0 31px;
 }
 .pb-btn svg{width:12px;height:12px;fill:#fff;stroke:none}
-.wave{flex:1;display:flex;align-items:center;gap:2px;height:26px;overflow:hidden}
+.wave{flex:1;display:flex;align-items:center;gap:2px;height:26px;overflow:hidden;cursor:pointer}
 .wave i{flex:1;background:#d9d9e2;border-radius:1px;min-width:2px}
 .wave i.p{background:var(--accent)}
 .pb-time{font-size:11px;color:var(--ink-3);font-variant-numeric:tabular-nums}
@@ -1949,7 +1949,7 @@ function showPlaybar(title, sub, src) {
   }
   audio.src = src;
   audio.play().then(() => setPbIcon(true)).catch(() => {
-    toast('音频没能加载，可能该章还没有成品 mp3');
+    toast('音频没能加载，可能还没有生成对应文件');
     setPbIcon(false);
   });
 }
@@ -1959,6 +1959,31 @@ function paintWave(pct) {
   const cut = Math.round(pct * kids.length);
   for (let i = 0; i < kids.length; i++) kids[i].className = i < cut ? 'p' : '';
 }
+
+// 进度条拖动：pointer 事件覆盖点击和拖拽两种情况
+let _seeking = false;
+function waveSeekAt(clientX) {
+  const wave = $('pbWave');
+  const r = wave.getBoundingClientRect();
+  if (r.width <= 0) return;
+  const pct = Math.min(1, Math.max(0, (clientX - r.left) / r.width));
+  paintWave(pct);
+  if (audio.duration) {
+    audio.currentTime = pct * audio.duration;
+    $('pbTime').textContent = clock(audio.currentTime) + ' / ' + clock(audio.duration);
+  }
+}
+$('pbWave').addEventListener('pointerdown', (e) => {
+  _seeking = true;
+  try { $('pbWave').setPointerCapture(e.pointerId); } catch (err) { /* 合成事件可能无有效 pointerId */ }
+  waveSeekAt(e.clientX);
+  e.preventDefault();
+});
+$('pbWave').addEventListener('pointermove', (e) => {
+  if (_seeking) waveSeekAt(e.clientX);
+});
+$('pbWave').addEventListener('pointerup', () => { _seeking = false; });
+$('pbWave').addEventListener('pointercancel', () => { _seeking = false; });
 
 function setPbIcon(on) {
   $('pbToggle').innerHTML = on
@@ -2412,10 +2437,13 @@ document.addEventListener('click', (e) => {
 
   if (act === 'play-voice') {
     const role = el.dataset.role || '';
+    // 必须播 outputs/cast/<角色>.wav——那是合成真正吃的参考音色。
+    // 旧版走 data/voices/audio 的样本，那里只有 23 个历史文件，林深还是
+    // 被否掉的旧版本，周大海干脆没有，听起来和成品对不上。
     const src = LIVE
-      ? ('/api/voice-sample?role=' + encodeURIComponent(role))
+      ? ('/api/cast/wav?role=' + encodeURIComponent(role))
       : '';
-    showPlaybar(role + ' · 音色样本', '原始参考音频', src);
+    showPlaybar(role + ' · 参考音色', 'outputs/cast/' + role + '.wav', src);
     return;
   }
 
