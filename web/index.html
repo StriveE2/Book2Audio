@@ -775,6 +775,9 @@ const state = {view:'overview', book:'归途灯火', filter:'all', job:0, chapte
 /* ---------------- 工具函数 ---------------- */
 const $ = (id) => document.getElementById(id);
 const fmtInt = (n) => n.toLocaleString('en-US');
+// 局部刷新：只更新某个容器的 innerHTML，不做整页 render()。
+// 筛选/搜索/选中等高频交互用它，避免重绘全页带来的闪烁、丢焦点和状态丢失。
+const patch = (id, html) => { const el = $(id); if (el) el.innerHTML = html; };
 
 function chapterState(book, num) {
   if (book.done.indexOf(num) > -1) return 'done';
@@ -1023,6 +1026,32 @@ function phase(nm, pct, val) {
 }
 
 /* ---------------- 书目 ---------------- */
+function bookChipsHtml(b, s) {
+  const counts = {all: b.total, done: s.done, problem: s.problem, pending: s.pending};
+  const filterDef = [['all', '全部'], ['done', '已完成'], ['problem', '待处理'], ['pending', '未开始']];
+  return filterDef.map(f =>
+    '<button class="chip ' + (state.filter === f[0] ? 'on' : '') + '" data-act="filter" data-filter="' + f[0] + '">' +
+    f[1] + '<span class="n">' + counts[f[0]] + '</span></button>').join('');
+}
+
+function booksGridHtml(b) {
+  const cell = b.total > 800 ? 9 : (b.total > 300 ? 13 : 19);
+  let cells = '';
+  // 按真实章号渲染，不按 1..total 顺序——原著存在跳章（旧朝风云 900 章但最大章号 903），
+  // 顺序填充会在网格里留下看不懂的空洞。
+  const nums = Object.keys(b.titles || {}).map(Number).filter(n => n > 0).sort((x, y) => x - y);
+  if (!nums.length) for (let i = 1; i <= b.total; i++) nums.push(i);
+  for (const n of nums) {
+    const st = chapterState(b, n);
+    if (state.filter === 'done' && st !== 'done' && st !== 'synth') continue;
+    if (state.filter === 'problem' && st !== 'failed' && st !== 'cast') continue;
+    if (state.filter === 'pending' && st !== 'pending') continue;
+    cells += '<div class="chap s-' + st + '" data-act="chapter" data-num="' + n + '" title="' + titleOf(b, n) + '"></div>';
+  }
+  return '<div class="chap-grid" style="grid-template-columns:repeat(auto-fill,minmax(' +
+    cell + 'px,1fr));gap:' + (cell < 12 ? 2 : 3) + 'px">' + cells + '</div>';
+}
+
 function viewBooks() {
   if (!BOOKS.length) {
     return '<div class="page">' +
@@ -1039,24 +1068,7 @@ function viewBooks() {
       x.id + '<span class="pct">' + p.toFixed(p < 10 ? 1 : 0) + '%</span></button>';
   }).join('');
 
-  const counts = {all: b.total, done: s.done, problem: s.problem, pending: s.pending};
-  const filterDef = [['all','全部'],['done','已完成'],['problem','待处理'],['pending','未开始']];
-  const chips = filterDef.map(f =>
-    '<button class="chip ' + (state.filter === f[0] ? 'on' : '') + '" data-act="filter" data-filter="' + f[0] + '">' +
-    f[1] + '<span class="n">' + counts[f[0]] + '</span></button>').join('');
-
-  let cells = '';
-  // 按真实章号渲染，不按 1..total 顺序——原著存在跳章（旧朝风云 900 章但最大章号 903），
-  // 顺序填充会在网格里留下看不懂的空洞。
-  const nums = Object.keys(b.titles || {}).map(Number).filter(n => n > 0).sort((x, y) => x - y);
-  if (!nums.length) for (let i = 1; i <= b.total; i++) nums.push(i);
-  for (const n of nums) {
-    const st = chapterState(b, n);
-    if (state.filter === 'done' && st !== 'done' && st !== 'synth') continue;
-    if (state.filter === 'problem' && st !== 'failed' && st !== 'cast') continue;
-    if (state.filter === 'pending' && st !== 'pending') continue;
-    cells += '<div class="chap s-' + st + '" data-act="chapter" data-num="' + n + '" title="' + titleOf(b, n) + '"></div>';
-  }
+  // chips 与网格已拆到 bookChipsHtml / booksGridHtml，供局部刷新
 
   const problems = Object.entries(b.failed).map(([n, e]) =>
     '<div class="note err" style="margin-bottom:7px"><b>第 ' + n + ' 章</b> ' + titleOf(b, Number(n)).replace(/^第\d+章\s/, '') +
@@ -1064,9 +1076,6 @@ function viewBooks() {
     Object.entries(b.cast).map(([n, e]) =>
     '<div class="note" style="margin-bottom:7px"><b>第 ' + n + ' 章</b> ' + titleOf(b, Number(n)).replace(/^第\d+章\s/, '') +
     '<br><span style="opacity:.85">' + e + '</span></div>').join('');
-
-  // 章节多的书用更小的格子，否则 1614 章要滚好几屏，失去「一眼看全书」的意义
-  const cell = b.total > 800 ? 9 : (b.total > 300 ? 13 : 19);
 
   return '<div class="page">' +
     '<div class="page-head"><div><h1>书目</h1><p>章节级状态 · 点击任意章节查看剧本与合成记录</p></div>' +
@@ -1077,15 +1086,14 @@ function viewBooks() {
 
     '<div class="book-detail">' +
       '<div class="panel">' +
-        '<div class="chap-toolbar">' + chips +
+        '<div class="chap-toolbar"><span id="bookChips">' + bookChipsHtml(b, s) + '</span>' +
         '<div class="legend"><span><i class="lg" style="background:#1ca46a"></i>完成</span>' +
         '<span><i class="lg" style="background:#2a5bd7"></i>合成中</span>' +
         '<span><i class="lg" style="background:#b98cd8"></i>已中断</span>' +
         '<span><i class="lg" style="background:#dc4d3c"></i>失败</span>' +
         '<span><i class="lg" style="background:#e08a1e"></i>缺音色</span>' +
         '<span><i class="lg" style="background:#e9e9ef"></i>未开始</span></div></div>' +
-        '<div class="chap-wrap"><div class="chap-grid" style="grid-template-columns:repeat(auto-fill,minmax(' +
-        cell + 'px,1fr));gap:' + (cell < 12 ? 2 : 3) + 'px">' + cells + '</div></div>' +
+        '<div class="chap-wrap" id="booksGrid">' + booksGridHtml(b) + '</div>' +
       '</div>' +
 
       '<div class="side-stack">' +
@@ -1131,7 +1139,28 @@ function viewJobs() {
       '<button class="btn btn-primary" data-act="open-modal">新建制作任务</button>' +
       '</div></div></div>';
   }
+  return '<div class="page">' +
+    '<div class="page-head"><div><h1>任务</h1><p>后台独立进程 · 关闭页面不影响运行</p></div>' +
+    '<div class="spacer"></div><button class="btn btn-primary" data-act="open-modal">新建任务</button></div>' +
+    '<div class="job-layout">' +
+      '<div class="panel"><div class="panel-head"><span class="panel-title">任务记录</span>' +
+      '<span class="spacer"></span><span style="font-size:10.5px;color:var(--ink-3)">最近 ' + JOBS.length + ' 条</span></div>' +
+      '<div class="job-list" id="jobsList">' + jobsListHtml() + '</div></div>' +
+      '<div id="jobsDetail">' + jobsDetailHtml() + '</div>' +
+    '</div></div>';
+}
+
+function jobsListHtml() {
+  return JOBS.map((j, i) =>
+    '<div class="job-item ' + (i === state.job ? 'on' : '') + '" data-act="pick-job" data-job="' + i + '">' +
+    '<div class="id">' + j.id + '</div>' +
+    '<div class="meta"><i class="dot idle"></i>' + j.book + ' · ' + j.done + '/' + fmtInt(j.targets) + ' 章' +
+    '<span style="margin-left:auto">' + j.started.slice(5, 16) + '</span></div></div>').join('');
+}
+
+function jobsDetailHtml() {
   const job = JOBS[Math.min(state.job, JOBS.length - 1)];
+  if (!job) return '';
   const pct = job.targets ? job.done / job.targets * 100 : 0;
 
   // 「下一章」按目标书的全书进度算，不看本次任务的 target 范围——
@@ -1146,72 +1175,58 @@ function viewJobs() {
   }
   const nextTitle = (nextNum && targetBook) ? titleOf(targetBook, nextNum) : '—';
 
-  const list = JOBS.map((j, i) =>
-    '<div class="job-item ' + (i === state.job ? 'on' : '') + '" data-act="pick-job" data-job="' + i + '">' +
-    '<div class="id">' + j.id + '</div>' +
-    '<div class="meta"><i class="dot idle"></i>' + j.book + ' · ' + j.done + '/' + fmtInt(j.targets) + ' 章' +
-    '<span style="margin-left:auto">' + j.started.slice(5, 16) + '</span></div></div>').join('');
+  return '<div class="job-detail">' +
+    '<div class="panel"><div class="panel-body">' +
+      '<div class="jd-head"><h2>《' + job.book + '》</h2>' +
+      (job.alive
+        ? '<span class="badge busy"><i class="dot busy"></i>运行中</span>'
+        : '<span class="badge ' + (job.status === 'finished' ? 'ok' : 'mute') + '"><i class="dot ' +
+          (job.status === 'finished' ? 'live' : 'idle') + '"></i>' +
+          (job.status === 'finished' ? '已完成' : '已结束') + '</span>') +
+      '<span style="font-family:Consolas,monospace;font-size:11.5px;color:var(--ink-3)">' + job.id + '</span>' +
+      '<span style="flex:1"></span>' +
+      '<button class="btn btn-sm" data-act="copy-id" data-id="' + job.id + '">复制 ID</button>' +
+      '<button class="btn btn-sm btn-danger" data-act="stop-job" data-id="' + job.id + '">终止</button></div>' +
 
-  return '<div class="page">' +
-    '<div class="page-head"><div><h1>任务</h1><p>后台独立进程 · 关闭页面不影响运行</p></div>' +
-    '<div class="spacer"></div><button class="btn btn-primary" data-act="open-modal">新建任务</button></div>' +
-
-    '<div class="job-layout">' +
-      '<div class="panel"><div class="panel-head"><span class="panel-title">任务记录</span>' +
-      '<span class="spacer"></span><span style="font-size:10.5px;color:var(--ink-3)">最近 ' + JOBS.length + ' 条</span></div>' +
-      '<div class="job-list">' + list + '</div></div>' +
-
-      '<div class="job-detail">' +
-        '<div class="panel"><div class="panel-body">' +
-          '<div class="jd-head"><h2>《' + job.book + '》</h2>' +
-          (job.alive
-            ? '<span class="badge busy"><i class="dot busy"></i>运行中</span>'
-            : '<span class="badge ' + (job.status === 'finished' ? 'ok' : 'mute') + '"><i class="dot ' +
-              (job.status === 'finished' ? 'live' : 'idle') + '"></i>' +
-              (job.status === 'finished' ? '已完成' : '已结束') + '</span>') +
-          '<span style="font-family:Consolas,monospace;font-size:11.5px;color:var(--ink-3)">' + job.id + '</span>' +
-          '<span style="flex:1"></span>' +
-          '<button class="btn btn-sm" data-act="copy-id" data-id="' + job.id + '">复制 ID</button>' +
-          '<button class="btn btn-sm btn-danger" data-act="stop-job" data-id="' + job.id + '">终止</button></div>' +
-
-          '<div class="jd-grid" style="margin-top:14px">' +
-            jdCell('完成进度', job.done + ' / ' + fmtInt(job.targets)) +
-            jdCell('耗时', durationText(job)) +
-            jdCell('运行模式', job.mode === 'full' ? '完整流水线' : (job.mode || '—')) +
-            jdCell('语速', (job.tempo || 1) + 'x') +
-          '</div>' +
-
-          '<div style="margin-top:14px"><div class="bar" style="height:7px">' +
-          '<i class="seg-done" style="width:' + Math.max(pct, 0.3).toFixed(3) + '%"></i></div>' +
-          '<div style="display:flex;justify-content:space-between;margin-top:6px;font-size:11px;color:var(--ink-3)">' +
-          '<span>' + (job.started || '—') + '</span><span>' + (job.finished || (job.alive ? '进行中' : '—')) + '</span></div></div>' +
-
-          '<div class="steps" style="margin-top:16px">' +
-            step('done', '1', '解析分章') + step('done', '2', '人物确认') + step('done', '3', '音色分配') +
-            step('done', '4', '剧本标注') + step('done', '5', '合成') + step('done', '6', '后期') +
-            step('now', '7', '出片') +
-          '</div>' +
-        '</div></div>' +
-
-        '<div class="panel"><div class="panel-head"><span class="panel-title">运行日志</span>' +
-        '<span class="spacer"></span><span style="font-size:10.5px;color:var(--ink-3)">' + (job.log || '—') + '</span></div>' +
-        '<div class="panel-body" style="padding:11px"><div class="term" id="logBox">' + termInner() + '</div></div></div>' +
-
-        '<div class="panel"><div class="panel-head"><span class="panel-title">下一章</span>' +
-        '<span class="spacer"></span><span class="badge mute">未开始</span></div>' +
-        '<div class="panel-body">' +
-          '<div style="display:flex;align-items:center;gap:10px">' +
-          '<div style="width:34px;height:34px;border-radius:9px;background:var(--surface-3);display:grid;place-items:center;font-size:11px;font-weight:600;color:var(--ink-3)">' +
-          (nextNum ? String(nextNum).padStart(2, '0') : '—') + '</div>' +
-          '<div><div style="font-weight:600;font-size:13px">' + nextTitle + '</div>' +
-          '<div style="font-size:11px;color:var(--ink-3)">预计 13 分钟 · 约 70 段 · 尚未开始</div></div>' +
-          '<span style="flex:1"></span>' +
-          '<button class="btn btn-primary" data-act="resume-job" data-book="' + job.book +
-          '" data-num="' + (nextNum || '') + '">从此章续跑</button></div>' +
-        '</div></div>' +
+      '<div class="jd-grid" style="margin-top:14px">' +
+        jdCell('完成进度', job.done + ' / ' + fmtInt(job.targets)) +
+        jdCell('耗时', durationText(job)) +
+        jdCell('运行模式', job.mode === 'full' ? '完整流水线' : (job.mode || '—')) +
+        jdCell('语速', (job.tempo || 1) + 'x') +
       '</div>' +
-    '</div></div>';
+
+      '<div style="margin-top:14px"><div class="bar" style="height:7px">' +
+      '<i class="seg-done" style="width:' + Math.max(pct, 0.3).toFixed(3) + '%"></i></div>' +
+      '<div style="display:flex;justify-content:space-between;margin-top:6px;font-size:11px;color:var(--ink-3)">' +
+      '<span>' + (job.started || '—') + '</span><span>' + (job.finished || (job.alive ? '进行中' : '—')) + '</span></div></div>' +
+
+      '<div class="steps" style="margin-top:16px">' +
+        step('done', '1', '解析分章') + step('done', '2', '人物确认') + step('done', '3', '音色分配') +
+        step('done', '4', '剧本标注') + step('done', '5', '合成') + step('done', '6', '后期') +
+        step('now', '7', '出片') +
+      '</div>' +
+    '</div></div>' +
+
+    '<div class="panel"><div class="panel-head"><span class="panel-title">运行日志</span>' +
+    '<span class="spacer"></span><span style="font-size:10.5px;color:var(--ink-3)">' + (job.log || '—') + '</span></div>' +
+    '<div class="panel-body" style="padding:11px"><div class="term" id="logBox">' + termInner() + '</div></div></div>' +
+
+    '<div class="panel"><div class="panel-head"><span class="panel-title">下一章</span>' +
+    '<span class="spacer"></span><span class="badge mute">未开始</span></div>' +
+    '<div class="panel-body">' +
+      '<div style="display:flex;align-items:center;gap:10px">' +
+      '<div style="width:34px;height:34px;border-radius:9px;background:var(--surface-3);display:grid;place-items:center;font-size:11px;font-weight:600;color:var(--ink-3)">' +
+      (nextNum ? String(nextNum).padStart(2, '0') : '—') + '</div>' +
+      '<div><div style="font-weight:600;font-size:13px">' + nextTitle + '</div>' +
+      '<div style="font-size:11px;color:var(--ink-3)">预计 13 分钟 · 约 70 段 · 尚未开始</div></div>' +
+      '<span style="flex:1"></span>' +
+      '<button class="btn btn-primary" data-act="resume-job" data-book="' + job.book +
+      '" data-num="' + (nextNum || '') + '">从此章续跑</button></div>' +
+    '</div></div>' +
+  '</div>';
 }
+
+
 function jdCell(k, v) {
   return '<div class="jd-cell"><div class="k">' + k + '</div><div class="v">' + v + '</div></div>';
 }
@@ -1614,55 +1629,29 @@ function castDetail() {
     '<div class="panel-body">' + charForm + voiceForm + '</div></div>';
 }
 
-function viewCast() {
-  if (!CAST) {
-    return '<div class="page"><div class="page-head"><div><h1>选角</h1>' +
-      '<p>确认人物设定，为缺少音色的角色生成音色</p></div></div>' +
-      '<div class="panel"><div class="panel-body"><div class="note' +
-      (CAST_LOADING ? ' info' : ' err') + '">' +
-      (CAST_LOADING ? '正在读取选角数据…'
-        : '读不到选角数据。请确认 Web 服务在运行（双击 启动Web控制台.bat）。') +
-      '</div></div></div></div>';
-  }
+function castMetricsHtml() {
   const s = CAST.stats;
+  return '<div class="metrics">' +
+    metric('候选人物', fmtInt(s.total), '解析出的人物', '') +
+    metric('有台词', fmtInt(s.spoke), '剧本里真实出场', '') +
+    metric('已有音色', fmtInt(s.with_voice), 'outputs/cast', '') +
+    metric('缺音色', fmtInt(s.missing), s.missing ? '有台词但没音色' : '无缺口',
+           s.missing ? 'warn' : '') +
+  '</div>';
+}
+
+function castChipsHtml() {
+  return [['all', '全部'], ['spoke', '有台词'], ['missing', '缺音色'],
+          ['unconfirmed', '未确认']]
+    .map(f => '<button class="chip' + (CAST_FILTER === f[0] ? ' on' : '') +
+      '" data-act="cast-filter" data-k="' + f[0] + '">' + f[1] + '</button>').join('');
+}
+
+function castBannersHtml() {
   const chars = CAST.characters || [];
   const needWav = chars.filter(c => c.lines > 0 && c.in_cast && !c.has_wav);
   const needDesign = chars.filter(c => c.lines > 0 && !c.in_cast);
-
-  const sw = BOOKS.map(b => '<button' + (b.id === CAST.book ? ' class="on"' : '') +
-    ' data-act="cast-book" data-book="' + escAttr(b.id) + '">《' + escAttr(b.id) + '》</button>').join('');
-
-  const chips = [['all', '全部'], ['spoke', '有台词'], ['missing', '缺音色'],
-                 ['unconfirmed', '未确认']]
-    .map(f => '<button class="chip' + (CAST_FILTER === f[0] ? ' on' : '') +
-      '" data-act="cast-filter" data-k="' + f[0] + '">' + f[1] + '</button>').join('');
-
-  const rows = castRows();
-  const trs = rows.length ? rows.map(c =>
-    '<tr data-act="cast-pick" data-name="' + escAttr(c.name) + '"' +
-    (c.name === CAST_SEL ? ' style="background:var(--surface-2)"' : '') + '>' +
-    '<td class="title">' + escAttr(c.name) + '</td>' +
-    '<td class="r" style="width:70px">' + (c.lines ? c.lines : '—') + '</td>' +
-    '<td style="width:118px">' + castVoiceBadge(c) + '</td>' +
-    '<td style="width:66px">' + (c.confirmed
-      ? '<span class="badge ok">已确认</span>' : '<span class="badge mute">待确认</span>') +
-    '</td></tr>').join('')
-    : '<tr><td colspan="4" style="color:var(--ink-3);padding:18px 15px">没有符合筛选的人物</td></tr>';
-
-  return '<div class="page">' +
-    '<div class="page-head"><div><h1>选角</h1>' +
-    '<p>确认人物设定，为缺少音色的角色生成音色。人数来自解析统计，台词数来自已标注剧本</p></div>' +
-    '<div class="spacer"></div>' +
-    '<button class="btn" data-act="cast-refresh">刷新</button></div>' +
-    '<div class="book-switch">' + sw + '</div>' +
-    '<div class="metrics">' +
-      metric('候选人物', fmtInt(s.total), '解析出的人物', '') +
-      metric('有台词', fmtInt(s.spoke), '剧本里真实出场', '') +
-      metric('已有音色', fmtInt(s.with_voice), 'outputs/cast', '') +
-      metric('缺音色', fmtInt(s.missing), s.missing ? '有台词但没音色' : '无缺口',
-             s.missing ? 'warn' : '') +
-    '</div>' +
-    '<div id="castBuildBox">' + castBuildBox() + '</div>' +
+  return '<div id="castBuildBox">' + castBuildBox() + '</div>' +
     (needWav.length
       ? '<div class="note info" style="margin-bottom:12px;display:flex;align-items:center;gap:10px">' +
         '<span style="flex:1">' + needWav.length + ' 个角色已有音色设计但还没生成：' +
@@ -1675,18 +1664,55 @@ function viewCast() {
         ' 个角色有台词但还没有音色设计，需要先填描述：' +
         escAttr(needDesign.slice(0, 8).map(c => c.name).join('、')) +
         (needDesign.length > 8 ? ' 等' : '') + '。在下方选中后填写。</div>'
-      : '') +
+      : '');
+}
+
+function castTableHtml() {
+  const rows = castRows();
+  const trs = rows.length ? rows.map(c =>
+    '<tr data-act="cast-pick" data-name="' + escAttr(c.name) + '"' +
+    (c.name === CAST_SEL ? ' style="background:var(--surface-2)"' : '') + '>' +
+    '<td class="title">' + escAttr(c.name) + '</td>' +
+    '<td class="r" style="width:70px">' + (c.lines ? c.lines : '—') + '</td>' +
+    '<td style="width:118px">' + castVoiceBadge(c) + '</td>' +
+    '<td style="width:66px">' + (c.confirmed
+      ? '<span class="badge ok">已确认</span>' : '<span class="badge mute">待确认</span>') +
+    '</td></tr>').join('')
+    : '<tr><td colspan="4" style="color:var(--ink-3);padding:18px 15px">没有符合筛选的人物</td></tr>';
+  return '<table class="table"><thead><tr><th>人物</th><th class="r" style="width:70px">台词</th>' +
+    '<th style="width:118px">音色</th><th style="width:66px">确认</th></tr></thead>' +
+    '<tbody>' + trs + '</tbody></table>';
+}
+
+function viewCast() {
+  if (!CAST) {
+    return '<div class="page"><div class="page-head"><div><h1>选角</h1>' +
+      '<p>确认人物设定，为缺少音色的角色生成音色</p></div></div>' +
+      '<div class="panel"><div class="panel-body"><div class="note' +
+      (CAST_LOADING ? ' info' : ' err') + '">' +
+      (CAST_LOADING ? '正在读取选角数据…'
+        : '读不到选角数据。请确认 Web 服务在运行（双击 启动Web控制台.bat）。') +
+      '</div></div></div></div>';
+  }
+  const sw = BOOKS.map(b => '<button' + (b.id === CAST.book ? ' class="on"' : '') +
+    ' data-act="cast-book" data-book="' + escAttr(b.id) + '">《' + escAttr(b.id) + '》</button>').join('');
+
+  return '<div class="page">' +
+    '<div class="page-head"><div><h1>选角</h1>' +
+    '<p>确认人物设定，为缺少音色的角色生成音色。人数来自解析统计，台词数来自已标注剧本</p></div>' +
+    '<div class="spacer"></div>' +
+    '<button class="btn" data-act="cast-refresh">刷新</button></div>' +
+    '<div class="book-switch">' + sw + '</div>' +
+    '<div id="castMetrics">' + castMetricsHtml() + '</div>' +
+    '<div id="castBanners">' + castBannersHtml() + '</div>' +
     '<div class="two-col">' +
-      '<div class="panel"><div class="chap-toolbar">' + chips +
+      '<div class="panel"><div class="chap-toolbar"><span id="castChips">' + castChipsHtml() + '</span>' +
         '<span class="spacer" style="flex:1"></span>' +
         '<input class="input" id="castQ" value="' + escAttr(CAST_Q) + '" placeholder="搜索人物" ' +
         'style="width:150px;height:28px">' +
       '</div>' +
-      '<div style="max-height:calc(100vh - 380px);overflow:auto">' +
-      '<table class="table"><thead><tr><th>人物</th><th class="r" style="width:70px">台词</th>' +
-      '<th style="width:118px">音色</th><th style="width:66px">确认</th></tr></thead>' +
-      '<tbody>' + trs + '</tbody></table></div></div>' +
-      castDetail() +
+      '<div style="max-height:calc(100vh - 380px);overflow:auto" id="castTable">' + castTableHtml() + '</div></div>' +
+      '<div id="castDetail">' + castDetail() + '</div>' +
     '</div></div>';
 }
 
@@ -2094,13 +2120,19 @@ document.addEventListener('click', (e) => {
 
   if (act === 'pick-job') {
     state.job = Number(el.dataset.job);
-    render();
+    patch('jobsList', jobsListHtml());
+    patch('jobsDetail', jobsDetailHtml());
+    const j = JOBS[Math.min(state.job, JOBS.length - 1)];
+    if (j) loadLog(j.id);
     return;
   }
 
   if (act === 'filter') {
     state.filter = el.dataset.filter;
-    render();
+    patch('bookChips', bookChipsHtml(
+      BOOKS.find(x => x.id === state.book) || BOOKS[0],
+      stats(BOOKS.find(x => x.id === state.book) || BOOKS[0])));
+    patch('booksGrid', booksGridHtml(BOOKS.find(x => x.id === state.book) || BOOKS[0]));
     return;
   }
 
@@ -2369,8 +2401,18 @@ document.addEventListener('click', (e) => {
     loadCast(state.book).then(() => { if (state.view === 'cast') render(); });
     return;
   }
-  if (act === 'cast-filter') { CAST_FILTER = el.dataset.k; render(); return; }
-  if (act === 'cast-pick') { CAST_SEL = el.dataset.name; render(); return; }
+  if (act === 'cast-filter') {
+    CAST_FILTER = el.dataset.k;
+    patch('castChips', castChipsHtml());
+    patch('castTable', castTableHtml());
+    return;
+  }
+  if (act === 'cast-pick') {
+    CAST_SEL = el.dataset.name;
+    patch('castTable', castTableHtml());
+    patch('castDetail', castDetail());
+    return;
+  }
   if (act === 'cast-refresh') {
     loadCast(state.book).then(() => render());
     return;
@@ -2641,14 +2683,9 @@ function emptyBooks(message) {
 
 document.addEventListener('input', (e) => {
   if (!e.target || e.target.id !== 'castQ') return;
-  const pos = e.target.selectionStart;
   CAST_Q = e.target.value;
-  render();                       // 整页重绘会丢焦点，所以下面立刻还回去
-  const box = $('castQ');
-  if (box) {
-    box.focus();
-    try { box.setSelectionRange(pos, pos); } catch (err) { /* 忽略 */ }
-  }
+  // 只刷新表格，搜索框本身不动 → 焦点和光标自然保留，不再需要 setSelectionRange 补丁
+  patch('castTable', castTableHtml());
 });
 
 async function boot() {
