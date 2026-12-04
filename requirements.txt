@@ -1,0 +1,30 @@
+# Book2Audio 直接依赖
+#
+# 安装顺序有讲究：torch 必须先装 CUDA 版，否则 pip install torch 给的是 CPU 版，
+# 后面所有合成都会退化成 CPU（慢 50 倍以上，且 Qwen3-TTS 部分算子直接报错）。
+#
+#   tools\uv.exe pip install -r requirements.txt --python envs\qwen3tts\Scripts\python.exe
+#
+# 版本组合是在 RTX 4060 Ti 8GB + Windows 11 上实测跑通的，改动前先看 requirements.lock.txt
+
+# --- CUDA 12.8 轮子（必须带 +cu128 后缀）---
+--extra-index-url https://download.pytorch.org/whl/cu128
+
+torch==2.8.0+cu128
+torchaudio==2.8.0+cu128
+
+# --- TTS 引擎 ---
+qwen-tts==0.1.1
+transformers==4.57.3
+accelerate==1.12.0
+safetensors==0.8.0
+huggingface_hub==0.36.2
+
+# --- 音频处理 ---
+numpy==2.2.6
+soundfile==0.14.0
+librosa==0.11.0
+scipy==1.15.3
+
+# 其余 80 余个传递依赖由 pip 解析。若出现版本冲突，直接改用
+# requirements.lock.txt 复现整套环境（92 个包，全部锁定）。

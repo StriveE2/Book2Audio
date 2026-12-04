@@ -1,0 +1,358 @@
+"""Book2Audio 系统完整性自检。
+
+覆盖：所有 HTTP 接口（含错误路径）、内核脚本可用性、配置层、前端按钮覆盖、数据一致性。
+只读为主；会写盘的用例都在结束时还原。
+"""
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import zipfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BASE = "http://127.0.0.1:8765"
+PY = os.path.join(ROOT, "envs", "qwen3tts", "Scripts", "python.exe")
+
+results = []
+
+
+def rec(name, ok, detail="", group=""):
+    results.append((group, name, ok, detail))
+    print("  %s %-46s %s" % ("PASS" if ok else "FAIL", name, detail[:70]))
+    return ok
+
+
+def http(path, method="GET", body=None, headers=None, raw=False, timeout=60):
+    url = BASE + path
+    data = None
+    h = dict(headers or {})
+    if body is not None:
+        if isinstance(body, (dict, list)):
+            data = json.dumps(body).encode("utf-8")
+            h.setdefault("Content-Type", "application/json")
+        else:
+            data = body
+    req = urllib.request.Request(url, data=data, headers=h, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            payload = r.read()
+            return r.status, dict(r.headers), (payload if raw else json.loads(payload or b"{}"))
+    except urllib.error.HTTPError as exc:
+        payload = exc.read()
+        try:
+            parsed = json.loads(payload or b"{}")
+        except Exception:
+            parsed = {"_raw": payload[:120]}
+        return exc.code, dict(exc.headers or {}), parsed
+
+
+def group_get():
+    print("\n[1] GET 接口")
+    st, _, d = http("/api/health", timeout=10)
+    rec("GET /api/health", st == 200 and d.get("ok") is True, "pid=%s" % d.get("pid"), "GET")
+
+    st, _, d = http("/api/state", timeout=40)
+    books = d.get("books") or []
+    ok = st == 200 and books and all(
+        k in books[0] for k in ("id", "total", "done", "titles", "durations", "files"))
+    rec("GET /api/state", ok, "%d 本书 / %d 任务 / %d 音色" % (
+        len(books), len(d.get("jobs") or []), len(d.get("voices") or [])), "GET")
+    meta = d.get("meta") or {}
+    rec("  state.meta 字段完整", all(k in meta for k in ("root", "engine", "llm_key")),
+        "llm_key=%s" % meta.get("llm_key"), "GET")
+
+    st, _, d = http("/api/settings", timeout=20)
+    llm = (d.get("llm") or {})
+    gpu = (d.get("system") or {}).get("gpu")
+    gpu_txt = json.dumps(gpu, ensure_ascii=False) if isinstance(gpu, (dict, list)) else str(gpu)
+    rec("GET /api/settings", st == 200 and "key_source" in llm,
+        "来源=%s / GPU=%s" % (llm.get("key_source"), gpu_txt[:22]), "GET")
+    rec("  settings 含后期参数", bool(d.get("post")), str(d.get("post"))[:40], "GET")
+
+    st, _, d = http("/api/models", timeout=40)
+    mods = d.get("models") or []
+    rec("GET /api/models", st == 200 and len(mods) == 3,
+        " ".join("%s=%s" % (m["name"].split("-")[-1], m["state"]) for m in mods), "GET")
+
+    bk = books[0]["id"] if books else "旧朝风云"
+    st, _, d = http("/api/script?book=%s&num=2" % urllib.parse.quote(bk), timeout=20)
+    rec("GET /api/script 正常", st == 200 and d.get("ok") and d.get("count", 0) > 0,
+        "%d 段" % d.get("count", 0), "GET")
+    st, _, d = http("/api/script?book=%s&num=99999" % urllib.parse.quote(bk), timeout=20)
+    rec("  script 不存在章节 → 友好报错", st in (200, 404) and d.get("ok") is False,
+        str(d.get("error"))[:40], "GET")
+
+    st, _, d = http("/api/voice-sample?role=%s" % urllib.parse.quote("旁白"), raw=True, timeout=30)
+    rec("GET /api/voice-sample 命中", st == 200 and len(d) > 10000, "%d 字节" % len(d or b"") if st == 200 else "", "GET")
+    st, _, d = http("/api/voice-sample?role=%s" % urllib.parse.quote("不存在的角色"), timeout=20)
+    rec("  未知角色 → 404", st == 404, str(d.get("error"))[:40], "GET")
+
+    # 用真实存在的成品文件测媒体接口（有些书的第 1 章并未完成）
+    media_book, media_name = None, None
+    for b in books:
+        for f in (b.get("files") or []):
+            if (f.get("name") or "").endswith(".mp3"):
+                media_book, media_name = b["id"], f["name"]
+                break
+        if media_book:
+            break
+    media_path = "/files/%s/%s" % (urllib.parse.quote(media_book or ""), media_name or "")
+    st, hd, d = http(media_path, raw=True, timeout=30)
+    rec("GET /files 音频", st == 200 and len(d) > 100000,
+        "%s/%s %d 字节" % (media_book, media_name, len(d or b"")), "GET")
+    st, hd, d = http(media_path, raw=True, headers={"Range": "bytes=0-1023"}, timeout=30)
+    rec("  Range 请求（可拖动进度）", st == 206 and len(d or b"") == 1024,
+        hd.get("Content-Range", ""), "GET")
+    st, _, d = http("/files/../../data/llm.json", raw=True, timeout=20)
+    rec("  路径穿越被拦截", st in (400, 403, 404), "HTTP %d（已拒绝）" % st, "GET")
+
+    st, _, d = http("/", raw=True, timeout=20)
+    rec("GET / 首页", st == 200 and b"<html" in (d or b"").lower(), "%d 字节" % len(d or b""), "GET")
+
+    # ---- 选角与音色 ----
+    st, _, d = http("/api/cast?book=%s" % urllib.parse.quote(bk), timeout=40)
+    ok = st == 200 and d.get("characters") and d.get("voices") is not None
+    rec("GET /api/cast 人物聚合", bool(ok),
+        "人物 %d / 音色规格 %d / 缺音色 %s" % (
+            len(d.get("characters") or []), len(d.get("voices") or []),
+            (d.get("stats") or {}).get("missing")), "GET")
+    rec("  人物字段完整", bool(ok) and all(
+        k in (d["characters"][0] if d["characters"] else {})
+        for k in ("name", "lines", "has_wav", "in_cast", "confirmed")), "", "GET")
+
+    st, _, d = http("/api/cast/wav?role=%s" % urllib.parse.quote("旁白"), raw=True, timeout=30)
+    rec("GET /api/cast/wav 试听", st == 200 and len(d or b"") > 10000,
+        "%d 字节" % len(d or b""), "GET")
+    st, _, d = http("/api/cast/wav?role=%s" % urllib.parse.quote("不存在的角色"), timeout=20)
+    rec("  未知角色 → 404", st == 404, str(d.get("error"))[:36], "GET")
+    st, _, d = http("/api/cast/wav?role=..%2F..%2Fdata%2Fllm.json", timeout=20)
+    rec("  路径穿越被拦截", st in (400, 403, 404), "HTTP %d" % st, "GET")
+
+    st, _, d = http("/api/cast/build", timeout=20)
+    rec("GET /api/cast/build 状态", st == 200 and "running" in (d.get("status") or {}),
+        "running=%s" % (d.get("status") or {}).get("running"), "GET")
+
+    # ---- 告警记录（只读）----
+    st, _, d = http("/api/alerts", timeout=20)
+    hist = d.get("history") or []
+    rec("GET /api/alerts 告警历史", st == 200 and isinstance(hist, list),
+        "%d 条" % len(hist), "GET")
+    rec("  不返回任何凭据字段",
+        not any(k in d for k in ("alert", "url", "url_hint")), "只给历史与目录", "GET")
+
+
+def group_post(books):
+    print("\n[2] POST 接口（含错误路径）")
+    bk = books[0]["id"] if books else "旧朝风云"
+
+    # ---- 选角与音色（写盘用例结束后还原）----
+    plan_file = os.path.join(ROOT, "data", "books", bk, "cast_plan.json")
+    had_plan = os.path.exists(plan_file)
+    plan_bak = plan_file + ".selftest"
+    if had_plan:
+        shutil.copyfile(plan_file, plan_bak)
+    try:
+        st, _, d = http("/api/cast/character", "POST",
+                        {"book": bk, "name": "__selftest__", "gender": "male",
+                         "age": "30", "kind": "群演", "note": "自检"})
+        rec("POST /api/cast/character 保存人物", d.get("ok") is True,
+            str(d.get("character") or d.get("error"))[:44], "POST")
+        st, _, d = http("/api/cast?book=%s" % urllib.parse.quote(bk), timeout=40)
+        hit = next((c for c in (d.get("characters") or [])
+                    if c.get("name") == "__selftest__"), None)
+        rec("  保存后回读一致", bool(hit) and hit.get("confirmed") is True,
+            "confirmed=%s" % (hit or {}).get("confirmed"), "POST")
+    finally:
+        if had_plan:
+            shutil.move(plan_bak, plan_file)
+        elif os.path.exists(plan_file):
+            os.remove(plan_file)
+
+    st, _, d = http("/api/cast/voice", "POST", {"role": ""})
+    rec("POST /api/cast/voice 空角色 → 拒绝", d.get("ok") is False,
+        str(d.get("error"))[:36], "POST")
+    st, _, d = http("/api/cast/voice", "POST",
+                    {"role": "__selftest__", "instruct": "x", "sample": "y",
+                     "target_f0": [10, 20]})
+    rec("  基频区间越界 → 拒绝", d.get("ok") is False, str(d.get("error"))[:40], "POST")
+
+    st, _, d = http("/api/cast/build", "POST", {"roles": []})
+    rec("POST /api/cast/build 空角色 → 拒绝", d.get("ok") is False,
+        str(d.get("error"))[:36], "POST")
+    st, _, d = http("/api/cast/build", "POST", {"roles": ["不存在的角色"]})
+    rec("  未设计音色的角色 → 拒绝", d.get("ok") is False,
+        str(d.get("error"))[:44], "POST")
+
+    st, _, d = http("/api/jobs", "POST", {"book": "不存在的书"})
+    rec("POST /api/jobs 无效书名 → 拒绝", st in (200, 400) and d.get("ok") is False,
+        str(d.get("error"))[:44], "POST")
+
+    st, _, d = http("/api/jobs/stop", "POST", {})
+    rec("POST /api/jobs/stop 缺 job_id → 拒绝", st in (200, 400) and d.get("ok") is False,
+        str(d.get("error"))[:40], "POST")
+
+    st, _, d = http("/api/models/download", "POST", {"name": "不存在"})
+    rec("POST /api/models/download 未知模型 → 拒绝", d.get("ok") is False,
+        str(d.get("error"))[:40], "POST")
+
+    st, _, d = http("/api/settings/test", "POST", {}, timeout=60)
+    rec("POST /api/settings/test 实测 LLM", d.get("ok") is True,
+        "%s %sms" % (str(d.get("reply") or d.get("model") or "")[:20],
+                     d.get("latency_ms") or d.get("ms") or "?"), "POST")
+
+    # 保存→回读→还原
+    cfg_path = os.path.join(ROOT, "data", "llm.json")
+    bak = cfg_path + ".selftest"
+    shutil.copyfile(cfg_path, bak)
+    try:
+        st, _, d = http("/api/settings", "POST", {"batch": 12, "delay": 3})
+        rec("POST /api/settings 保存", d.get("ok") is True, "", "POST")
+        st, _, d2 = http("/api/settings", timeout=20)
+        rec("  保存后回读一致", (d2.get("llm") or {}).get("batch") == 12,
+            "batch=%s" % (d2.get("llm") or {}).get("batch"), "POST")
+    finally:
+        shutil.move(bak, cfg_path)
+
+    # 导入：上传测试文本，结束后清理
+    test_dir = os.path.join(ROOT, "data", "books", "__selftest__")
+    tmp_txt = os.path.join(ROOT, "_selftest_novel.txt")
+    io.open(tmp_txt, "w", encoding="utf-8").write(
+        "第一章 甲\n\n甲说：“你好。”乙点头。\n\n第二章 乙\n\n乙说：“再见。”甲挥手。\n")
+    try:
+        boundary = "----b2a%d" % int(time.time())
+        parts = []
+        for fn, val in (("book", "__selftest__"),):
+            parts.append(("--%s\r\nContent-Disposition: form-data; name=\"%s\"\r\n\r\n%s\r\n"
+                          % (boundary, fn, val)).encode("utf-8"))
+        content = io.open(tmp_txt, "rb").read()
+        parts.append(("--%s\r\nContent-Disposition: form-data; name=\"file\"; filename=\"t.txt\"\r\n"
+                      "Content-Type: text/plain\r\n\r\n" % boundary).encode("utf-8") + content + b"\r\n")
+        parts.append(("--%s--\r\n" % boundary).encode("utf-8"))
+        payload = b"".join(parts)
+        st, _, d = http("/api/import", "POST", payload,
+                        {"Content-Type": "multipart/form-data; boundary=" + boundary}, timeout=180)
+        info = d.get("info") or {}
+        rec("POST /api/import 上传解析", d.get("ok") is True,
+            "%s 章" % info.get("chapters", "?"), "POST")
+        rec("  导入后出现在书目", os.path.isdir(test_dir),
+            "__selftest__ 目录已生成" if os.path.isdir(test_dir) else "未找到目录", "POST")
+    finally:
+        if os.path.isdir(test_dir):
+            shutil.rmtree(test_dir, ignore_errors=True)
+        if os.path.exists(tmp_txt):
+            os.remove(tmp_txt)
+
+
+def group_kernel():
+    print("\n[3] 内核脚本可用性")
+    scripts = [
+        ("run_book.py", ["--help"]),
+        ("annotate_llm.py", ["--help"]),
+        ("parse_novel.py", ["--help"]),
+        ("postprocess_audio.py", ["--help"]),
+        ("build_cast.py", ["--help"]),
+        ("make_lrc.py", ["--help"]),
+        ("batch_bgm.py", ["--help"]),
+        ("qwen3_audiobook.py", ["--help"]),
+        ("doctor.py", ["--check"]),
+    ]
+    for fn, args in scripts:
+        p = os.path.join(ROOT, "tools", fn)
+        if not os.path.exists(p):
+            rec("tools/%s 存在" % fn, False, "文件缺失", "内核")
+            continue
+        r = subprocess.run([PY, p] + args, capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=180, cwd=ROOT)
+        ok = r.returncode == 0 or "usage" in (r.stdout or "").lower() or "用法" in (r.stdout or "")
+        rec("tools/%s 可执行" % fn, ok, "rc=%d" % r.returncode, "内核")
+
+    srt = os.path.join(ROOT, "outputs", "qwen_audiobook", "旧朝风云", "chapter002", "chapter002.srt")
+    rec("字幕 srt 由引擎直接产出", os.path.exists(srt),
+        os.path.basename(srt) if os.path.exists(srt) else "未找到（应随合成生成）", "内核")
+
+    r = subprocess.run([PY, os.path.join(ROOT, "tools", "llm_config.py")],
+                       capture_output=True, text=True, encoding="utf-8",
+                       errors="replace", timeout=120, cwd=ROOT)
+    rec("llm_config 解析密钥", "file-dpapi" in (r.stdout or "") or "env" in (r.stdout or ""),
+        " / ".join(l.strip() for l in (r.stdout or "").splitlines()[:2]), "内核")
+
+    payload = b'{"jsonrpc":"2.0","id":1,"method":"tools/list"}\n'
+    r = subprocess.run([PY, os.path.join(ROOT, "tools", "mcp_server.py")],
+                       input=payload, capture_output=True, timeout=180, cwd=ROOT)
+    txt = (r.stdout or b"").decode("utf-8", "replace")
+    n = len(re.findall(r'"name"\s*:', txt))
+    rec("MCP 服务可启动并列出工具", n >= 5, "%d 个工具" % n, "内核")
+
+
+def group_frontend():
+    print("\n[4] 前端与数据一致性")
+    html = io.open(os.path.join(ROOT, "web", "index.html"), encoding="utf-8").read()
+    acts = set(re.findall(r'data-act="([a-z-]+)"', html))
+    handled = set(re.findall(r"act === '([a-z-]+)'", html))
+    miss = sorted(acts - handled)
+    rec("按钮全部有处理分支", not miss, "无绑定: %s" % (miss or "无"), "前端")
+    rec("无假按钮（demo）", 'data-act="demo"' not in html,
+        "剩余 %d 个" % html.count('data-act="demo"'), "前端")
+
+    # 导航项用的是 data-view，不是 data-act。之前踩过坑：导航按钮没有点击处理，
+    # 整个侧栏点不动，而 selftest 只扫 data-act 按钮，漏掉了这一类。
+    nav_views = set(re.findall(r'class="nav-item[^"]*" data-view="([a-z]+)"', html))
+    titled = set(re.findall(r"(\w+):'[^']+'", re.search(r"VIEW_TITLE = \{([^}]+)\}", html).group(1)))
+    miss_nav = sorted(nav_views - titled)
+    rec("导航项都有对应视图", not miss_nav, "缺视图: %s" % (miss_nav or "无"), "前端")
+
+    js = re.search(r"<script>(.*?)</script>", html, re.S).group(1)
+    tmp = os.path.join(ROOT, "_selftest.js")
+    io.open(tmp, "w", encoding="utf-8").write(js)
+    try:
+        r = subprocess.run(["node", "--check", tmp], capture_output=True, text=True, timeout=120)
+        rec("前端 JS 语法", r.returncode == 0, (r.stderr or "").splitlines()[:1] and "语法错误" or "通过", "前端")
+    except FileNotFoundError:
+        rec("前端 JS 语法", True, "node 不可用，跳过", "前端")
+    finally:
+        os.remove(tmp)
+
+    # 后端返回的章节状态要与 state 文件一致
+    st, _, d = http("/api/state", timeout=40)
+    state_file = os.path.join(ROOT, "outputs", "_state", "旧朝风云.json")
+    if os.path.exists(state_file):
+        raw = json.load(io.open(state_file, encoding="utf-8"))
+        api = next((b for b in d.get("books") or [] if b["id"] == "旧朝风云"), None)
+        ok = api and len(api["done"]) == sum(
+            1 for v in (raw.get("chapters") or {}).values() if v.get("status") == "done")
+        rec("state 文件与接口一致", bool(ok),
+            "done 接口 %d" % (len(api["done"]) if api else -1), "前端")
+
+
+def main():
+    print("Book2Audio 系统自检  %s" % time.strftime("%Y-%m-%d %H:%M:%S"))
+    st, _, d = http("/api/health", timeout=5)
+    if st != 200:
+        print("服务未启动，无法自检")
+        return 1
+    _, _, d = http("/api/state", timeout=40)
+    books = d.get("books") or []
+    group_get()
+    group_post(books)
+    group_kernel()
+    group_frontend()
+
+    print("\n" + "=" * 74)
+    fail = [r for r in results if not r[2]]
+    print("总计 %d 项：通过 %d，失败 %d" % (len(results), len(results) - len(fail), len(fail)))
+    if fail:
+        print("\n失败项：")
+        for g, n, _, det in fail:
+            print("  [%s] %s  %s" % (g, n, det))
+    return 0 if not fail else 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

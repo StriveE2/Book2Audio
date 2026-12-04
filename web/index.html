@@ -1,0 +1,2632 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Book2Audio · 有声书制作台</title>
+<style>
+:root{
+  --bg:#f4f4f6;
+  --surface:#ffffff;
+  --surface-2:#fafafb;
+  --surface-3:#f1f1f4;
+  --border:#e5e5ea;
+  --border-2:#d5d5de;
+  --ink:#16161a;
+  --ink-2:#5b5b67;
+  --ink-3:#8f8f9c;
+  --accent:#4b53d6;
+  --accent-2:#6b73e8;
+  --accent-bg:#eff0fd;
+  --ok:#128a55;
+  --ok-bg:#e7f5ed;
+  --warn:#b06a06;
+  --warn-bg:#fdf3e2;
+  --err:#c23a2c;
+  --err-bg:#fdecea;
+  --busy:#2a5bd7;
+  --busy-bg:#e8eefd;
+  --shadow-sm:0 1px 2px rgba(20,20,30,.05);
+  --shadow-md:0 4px 16px rgba(20,20,30,.07);
+  --shadow-lg:0 12px 40px rgba(20,20,30,.14);
+  --r:12px;
+}
+*,*::before,*::after{box-sizing:border-box}
+html,body{height:100%}
+body{
+  margin:0;background:var(--bg);color:var(--ink);
+  font:13px/1.55 "Inter",-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+  -webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;
+}
+button{font-family:inherit}
+::selection{background:#d9dcfb}
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-thumb{background:#d3d3dc;border-radius:8px;border:3px solid var(--bg)}
+::-webkit-scrollbar-thumb:hover{background:#bfbfca}
+::-webkit-scrollbar-track{background:transparent}
+
+/* ============ 布局 ============ */
+.app{display:flex;height:100vh;overflow:hidden}
+
+/* ---- 侧栏 ---- */
+.sidebar{
+  width:214px;flex:0 0 214px;background:var(--surface);
+  border-right:1px solid var(--border);
+  display:flex;flex-direction:column;padding:16px 11px 12px;
+}
+.brand{display:flex;align-items:center;gap:9px;padding:2px 7px 18px}
+.brand-mark{
+  width:29px;height:29px;border-radius:9px;flex:0 0 29px;
+  background:linear-gradient(150deg,#5a62e0,#3b41b8);
+  display:grid;place-items:center;box-shadow:0 2px 6px rgba(75,83,214,.3);
+}
+.brand-name{font-size:13.5px;font-weight:650;letter-spacing:-.01em;line-height:1.2}
+.brand-sub{font-size:10.5px;color:var(--ink-3);letter-spacing:.02em;margin-top:1px}
+.nav{display:flex;flex-direction:column;gap:2px}
+.nav-label{font-size:10.5px;font-weight:600;color:var(--ink-3);letter-spacing:.06em;padding:0 8px 6px}
+.nav-item{
+  display:flex;align-items:center;gap:9px;width:100%;
+  padding:7px 8px;border:0;background:transparent;border-radius:8px;
+  font-size:12.5px;color:var(--ink-2);cursor:pointer;text-align:left;
+  transition:background .14s,color .14s;position:relative;
+}
+.nav-item svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;opacity:.85}
+.nav-item:hover{background:var(--surface-3);color:var(--ink)}
+.nav-item.active{background:var(--accent-bg);color:var(--accent);font-weight:600}
+.nav-item.active svg{opacity:1}
+.nav-item .count{
+  margin-left:auto;font-size:10.5px;font-variant-numeric:tabular-nums;
+  color:var(--ink-3);background:var(--surface-3);border-radius:5px;padding:1px 5px;
+}
+.nav-item.active .count{background:#fff;color:var(--accent)}
+.sidebar-foot{margin-top:auto;padding-top:12px}
+.engine-card{
+  border:1px solid var(--border);border-radius:10px;padding:10px 11px;background:var(--surface-2);
+}
+.engine-row{display:flex;align-items:center;gap:6px;font-size:11.5px;font-weight:600}
+.engine-meta{font-size:10.5px;color:var(--ink-3);margin-top:3px;line-height:1.5}
+.vram{height:3px;background:#e6e6ea;border-radius:2px;margin-top:7px;overflow:hidden}
+.vram i{display:block;height:100%;width:72%;background:linear-gradient(90deg,#4b53d6,#7b83ea);border-radius:2px}
+.dot{width:6px;height:6px;border-radius:50%;display:inline-block;flex:0 0 6px}
+.dot.live{background:#17a86a;box-shadow:0 0 0 3px rgba(23,168,106,.14)}
+.dot.busy{background:#2a5bd7;box-shadow:0 0 0 3px rgba(42,91,215,.14)}
+.dot.idle{background:#b8b8c4}
+
+/* ---- 主区 ---- */
+.main{flex:1;display:flex;flex-direction:column;min-width:0}
+.topbar{
+  height:52px;flex:0 0 52px;display:flex;align-items:center;
+  padding:0 22px;background:rgba(255,255,255,.82);backdrop-filter:blur(10px);
+  border-bottom:1px solid var(--border);gap:14px;
+}
+.crumb{font-size:12.5px;color:var(--ink-3);display:flex;align-items:center;gap:7px}
+.crumb b{color:var(--ink);font-weight:600}
+.crumb-sep{color:#c9c9d2}
+.top-right{margin-left:auto;display:flex;align-items:center;gap:9px}
+.pill-live{
+  display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 9px;
+  border:1px solid var(--border);border-radius:7px;background:var(--surface);
+  font-size:11.5px;color:var(--ink-2);font-weight:500;
+}
+.scroll{flex:1;overflow-y:auto;padding:22px 22px 40px}
+.page{max-width:1160px;margin:0 auto;animation:fade .22s ease}
+@keyframes fade{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}
+
+/* ============ 通用组件 ============ */
+.page-head{display:flex;align-items:flex-end;gap:14px;margin-bottom:18px}
+.page-head h1{font-size:19px;font-weight:640;letter-spacing:-.01em;margin:0}
+.page-head p{margin:3px 0 0;font-size:12px;color:var(--ink-3)}
+.page-head .spacer{flex:1}
+.btn{
+  height:31px;padding:0 11px;border-radius:8px;border:1px solid var(--border-2);
+  background:var(--surface);font-size:12.5px;font-weight:500;color:var(--ink);
+  cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;
+  transition:.14s;white-space:nowrap;
+}
+.btn:hover{background:var(--surface-3);border-color:#c6c6d1}
+.btn:active{transform:translateY(.5px)}
+.btn svg{width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.btn-primary{background:var(--accent);border-color:var(--accent);color:#fff;box-shadow:0 1px 3px rgba(75,83,214,.28)}
+.btn-primary:hover{background:#4149c4;border-color:#4149c4}
+.btn-ghost{border-color:transparent;background:transparent;color:var(--ink-2)}
+.btn-ghost:hover{background:var(--surface-3);color:var(--ink)}
+.btn-danger{color:var(--err);border-color:#f0cfcb;background:#fff}
+.btn-danger:hover{background:var(--err-bg)}
+.btn-sm{height:26px;padding:0 8px;font-size:11.5px;border-radius:7px}
+
+.badge{display:inline-flex;align-items:center;gap:5px;height:21px;padding:0 7px;border-radius:6px;font-size:11px;font-weight:600;letter-spacing:.01em;white-space:nowrap}
+.badge.ok{background:var(--ok-bg);color:var(--ok)}
+.badge.warn{background:var(--warn-bg);color:var(--warn)}
+.badge.err{background:var(--err-bg);color:var(--err)}
+.badge.busy{background:var(--busy-bg);color:var(--busy)}
+.badge.mute{background:var(--surface-3);color:var(--ink-3)}
+.num{font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+
+.panel{background:var(--surface);border:1px solid var(--border);border-radius:var(--r);box-shadow:var(--shadow-sm)}
+.panel-head{display:flex;align-items:center;gap:8px;padding:12px 15px;border-bottom:1px solid var(--border)}
+.panel-title{font-size:12.5px;font-weight:600}
+.panel-head .spacer{flex:1}
+.panel-body{padding:15px}
+
+.metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:11px;margin-bottom:20px}
+.metric{background:var(--surface);border:1px solid var(--border);border-radius:var(--r);padding:13px 15px;box-shadow:var(--shadow-sm)}
+.metric .k{font-size:11px;color:var(--ink-3);font-weight:500;display:flex;align-items:center;gap:5px}
+.metric .v{font-size:24px;font-weight:600;letter-spacing:-.025em;margin-top:4px;line-height:1.15}
+.metric .v small{font-size:12px;font-weight:500;color:var(--ink-3);letter-spacing:0;margin-left:3px}
+.metric .sub{font-size:11px;color:var(--ink-3);margin-top:3px}
+
+.section-title{font-size:12px;font-weight:600;color:var(--ink-2);letter-spacing:.04em;margin:0 0 10px;display:flex;align-items:center;gap:8px}
+.section-title .spacer{flex:1}
+
+/* 进度条 */
+.bar{height:5px;border-radius:3px;background:var(--surface-3);overflow:hidden;display:flex}
+.bar i{display:block;height:100%}
+.bar .seg-done{background:linear-gradient(90deg,#17a86a,#22b877)}
+.bar .seg-fail{background:#e05545}
+.bar .seg-busy{background:#2a5bd7}
+
+/* ============ 总览 ============ */
+.book-cards{display:grid;grid-template-columns:repeat(3,1fr);gap:11px;margin-bottom:20px}
+.book-card{
+  background:var(--surface);border:1px solid var(--border);border-radius:var(--r);
+  padding:15px 16px 14px;cursor:pointer;transition:.16s;position:relative;overflow:hidden;
+}
+.book-card:hover{border-color:var(--border-2);box-shadow:var(--shadow-md);transform:translateY(-1px)}
+.book-card-top{display:flex;align-items:flex-start;gap:10px}
+.book-card h3{margin:0;font-size:15px;font-weight:640;letter-spacing:-.01em}
+.book-card .genre{font-size:11px;color:var(--ink-3);margin-top:2px}
+.book-card .ring{margin-left:auto;flex:0 0 44px}
+.book-stats{display:flex;gap:14px;margin-top:11px;font-size:11.5px;color:var(--ink-2)}
+.book-stats b{font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums}
+.book-card .bar{margin-top:9px}
+.book-foot{display:flex;align-items:center;gap:6px;margin-top:8px;font-size:11px;color:var(--ink-3)}
+.book-foot .spacer{flex:1}
+
+.two-col{display:grid;grid-template-columns:1.45fr 1fr;gap:12px}
+.task-mini{display:flex;flex-direction:column;gap:12px}
+.task-mini-top{display:flex;align-items:center;gap:9px}
+.task-mini-top .jobid{font-family:"SFMono-Regular",Consolas,monospace;font-size:11.5px;color:var(--ink-2)}
+.progress-line{display:flex;align-items:baseline;gap:6px;font-size:12px;color:var(--ink-2)}
+.progress-line b{font-size:15px;font-weight:640;color:var(--ink)}
+.phase-list{display:flex;flex-direction:column;gap:9px}
+.phase{display:flex;align-items:center;gap:9px;font-size:11.5px}
+.phase .nm{width:44px;color:var(--ink-2);flex:0 0 44px}
+.phase .track{flex:1;height:4px;border-radius:2px;background:var(--surface-3);overflow:hidden}
+.phase .track i{display:block;height:100%;background:var(--accent);border-radius:2px}
+.phase .val{width:40px;text-align:right;color:var(--ink-3);font-variant-numeric:tabular-nums;flex:0 0 40px}
+
+/* ============ 书目 ============ */
+.book-switch{display:flex;gap:6px;margin-bottom:16px;flex-wrap:wrap}
+.book-switch button{
+  display:flex;align-items:center;gap:7px;height:30px;padding:0 11px;border-radius:8px;
+  border:1px solid var(--border);background:var(--surface);font-size:12.5px;color:var(--ink-2);
+  cursor:pointer;transition:.14s;font-weight:500;
+}
+.book-switch button:hover{border-color:var(--border-2);color:var(--ink)}
+.book-switch button.on{background:var(--ink);border-color:var(--ink);color:#fff}
+.book-switch .pct{font-size:10.5px;opacity:.7;font-variant-numeric:tabular-nums}
+.book-detail{display:grid;grid-template-columns:1fr 268px;gap:12px;align-items:start}
+.chap-toolbar{display:flex;align-items:center;gap:7px;padding:11px 15px;border-bottom:1px solid var(--border);flex-wrap:wrap}
+.chip{
+  height:25px;padding:0 9px;border-radius:6px;border:1px solid var(--border);
+  background:var(--surface);font-size:11.5px;color:var(--ink-2);cursor:pointer;transition:.13s;
+  display:inline-flex;align-items:center;gap:5px;
+}
+.chip:hover{border-color:var(--border-2);color:var(--ink)}
+.chip.on{background:var(--accent-bg);border-color:#ccd0f8;color:var(--accent);font-weight:600}
+.chip .n{font-size:10.5px;opacity:.75;font-variant-numeric:tabular-nums}
+.legend{display:flex;gap:12px;margin-left:auto;font-size:10.5px;color:var(--ink-3);align-items:center}
+.legend span{display:inline-flex;align-items:center;gap:4px}
+.lg{width:8px;height:8px;border-radius:2px}
+
+.chap-wrap{padding:14px 15px 16px}
+.chap-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(19px,1fr));gap:3px}
+.chap{
+  aspect-ratio:1;border-radius:3px;background:#e9e9ef;cursor:pointer;
+  transition:transform .1s,box-shadow .12s;position:relative;
+}
+.chap:hover{transform:scale(1.45);box-shadow:0 2px 8px rgba(0,0,0,.18);z-index:3;outline:1.5px solid #fff}
+.chap.s-done{background:#1ca46a}
+.chap.s-synth{background:#2a5bd7;animation:pulse 1.5s ease-in-out infinite}
+.chap.s-interrupted{background:repeating-linear-gradient(45deg,#b98cd8,#b98cd8 3px,#a273c9 3px,#a273c9 6px)}
+.chap.s-failed{background:#dc4d3c}
+.chap.s-cast{background:#e08a1e}
+.chap.s-pending{background:#e9e9ef}
+@keyframes pulse{0%,100%{box-shadow:0 0 0 0 rgba(42,91,215,.5)}50%{box-shadow:0 0 0 4px rgba(42,91,215,0)}}
+
+.side-stack{display:flex;flex-direction:column;gap:12px}
+.kv{display:flex;justify-content:space-between;font-size:12px;padding:5px 0}
+.kv .k{color:var(--ink-3)}
+.kv .v{font-weight:600;font-variant-numeric:tabular-nums}
+.divider{height:1px;background:var(--border);margin:8px 0}
+.note{padding:9px 11px;border-radius:9px;background:var(--warn-bg);border:1px solid #f6e3c4;font-size:11.5px;color:#8a5305;line-height:1.55}
+.note.err{background:var(--err-bg);border-color:#f5d3ce;color:#a83325}
+.note.info{background:var(--busy-bg);border-color:#d3e0fa;color:#22469e}
+
+/* ============ 任务 ============ */
+.job-layout{display:grid;grid-template-columns:290px 1fr;gap:12px;align-items:start}
+.job-list{display:flex;flex-direction:column;gap:7px;padding:7px}
+.job-item{
+  padding:9px 10px;border-radius:9px;border:1px solid transparent;cursor:pointer;transition:.14s;
+}
+.job-item:hover{background:var(--surface-2);border-color:var(--border)}
+.job-item.on{background:var(--accent-bg);border-color:#d5d9fa}
+.job-item .id{font-family:"SFMono-Regular",Consolas,monospace;font-size:11px;color:var(--ink);font-weight:500}
+.job-item .meta{font-size:10.5px;color:var(--ink-3);margin-top:3px;display:flex;gap:6px;align-items:center}
+.job-detail{display:flex;flex-direction:column;gap:12px}
+.jd-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.jd-head h2{margin:0;font-size:15px;font-weight:640}
+.jd-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:11px}
+.jd-cell{background:var(--surface-2);border-radius:9px;padding:9px 11px}
+.jd-cell .k{font-size:10.5px;color:var(--ink-3)}
+.jd-cell .v{font-size:14px;font-weight:600;margin-top:2px;font-variant-numeric:tabular-nums}
+
+.steps{display:flex;align-items:flex-start;gap:0;padding:4px 0}
+.step{flex:1;display:flex;flex-direction:column;align-items:center;gap:6px;position:relative}
+.step::after{content:"";position:absolute;top:11px;left:50%;width:100%;height:1.5px;background:var(--border);z-index:0}
+.step:last-child::after{display:none}
+.step .dotc{
+  width:23px;height:23px;border-radius:50%;background:var(--surface);border:1.5px solid var(--border-2);
+  display:grid;place-items:center;z-index:1;font-size:10.5px;color:var(--ink-3);font-weight:600;
+}
+.step.done .dotc{background:var(--ok);border-color:var(--ok);color:#fff}
+.step.done::after{background:var(--ok)}
+.step.now .dotc{background:var(--accent);border-color:var(--accent);color:#fff;box-shadow:0 0 0 4px rgba(75,83,214,.15)}
+.step .lbl{font-size:10.5px;color:var(--ink-3);text-align:center}
+.step.done .lbl,.step.now .lbl{color:var(--ink-2);font-weight:500}
+
+.term{
+  background:#141419;border-radius:10px;padding:12px 14px;
+  font-family:"SFMono-Regular",Consolas,"Liberation Mono",monospace;
+  font-size:11.5px;line-height:1.75;color:#b9b9c8;overflow:auto;max-height:260px;
+}
+.term .t{color:#6b6b7d}
+.term .ok{color:#63d29a}
+.term .info{color:#8ab0ff}
+.term .warn{color:#f0bf6a}
+.term .err{color:#f08c7e}
+.term .hl{color:#e6e6f0}
+
+/* ============ 音色 ============ */
+.voice-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:11px}
+.voice{
+  background:var(--surface);border:1px solid var(--border);border-radius:var(--r);
+  padding:13px 14px;transition:.15s;
+}
+.voice:hover{border-color:var(--border-2);box-shadow:var(--shadow-md)}
+.voice-top{display:flex;align-items:center;gap:9px}
+.avatar{
+  width:32px;height:32px;border-radius:9px;display:grid;place-items:center;
+  font-size:13px;font-weight:600;flex:0 0 32px;
+}
+.av-m{background:#e8eefd;color:#2a4fa8}
+.av-f{background:#fdeaf1;color:#a83e67}
+.voice-name{font-size:13px;font-weight:620;line-height:1.3}
+.voice-tag{font-size:10.5px;color:var(--ink-3);margin-top:1px}
+.voice .instruct{font-size:11.5px;color:var(--ink-2);line-height:1.6;margin:9px 0 10px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;min-height:36px}
+.f0{position:relative;height:16px;margin-bottom:9px}
+.f0 .rail{position:absolute;inset:6px 0;background:var(--surface-3);border-radius:2px}
+.f0 .span{position:absolute;top:4px;height:8px;border-radius:2px;background:linear-gradient(90deg,#8f97ec,#4b53d6)}
+.f0 .scale{position:absolute;right:0;top:0;font-size:9.5px;color:var(--ink-3);font-variant-numeric:tabular-nums}
+.voice-foot{display:flex;align-items:center;gap:6px;border-top:1px solid var(--border);padding-top:9px}
+.voice-foot .spacer{flex:1}
+.play-btn{
+  width:24px;height:24px;border-radius:50%;border:1px solid var(--border-2);background:var(--surface);
+  display:grid;place-items:center;cursor:pointer;transition:.14s;padding:0;
+}
+.play-btn:hover{background:var(--accent);border-color:var(--accent)}
+.play-btn:hover svg{stroke:#fff}
+.play-btn svg{width:9px;height:9px;fill:var(--ink-2);stroke:none;margin-left:1px}
+.play-btn:hover svg{fill:#fff}
+
+/* ============ 成品 ============ */
+.table{width:100%;border-collapse:collapse;font-size:12px}
+.table th{
+  text-align:left;font-size:10.5px;font-weight:600;color:var(--ink-3);letter-spacing:.04em;
+  padding:8px 15px;border-bottom:1px solid var(--border);background:var(--surface-2);
+}
+.table td{padding:9px 15px;border-bottom:1px solid #f0f0f3;color:var(--ink-2)}
+.table tr:last-child td{border-bottom:0}
+.table tbody tr{cursor:pointer;transition:background .12s}
+.table tbody tr:hover{background:var(--surface-2)}
+.table .cn{color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums;width:64px}
+.table .title{color:var(--ink)}
+.table .r{text-align:right;font-variant-numeric:tabular-nums}
+
+/* ============ 设置 ============ */
+.settings-wrap{max-width:720px}
+.form-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.form-grid .full{grid-column:1 / -1}
+.field{display:block}
+.form-actions{display:flex;gap:8px;margin-top:14px;align-items:center}
+.form-actions .spacer{flex:1}
+.test-result{
+  margin-top:12px;padding:10px 12px;border-radius:9px;font-size:11.5px;line-height:1.6;
+  border:1px solid var(--border);background:var(--surface-2);
+}
+.test-result.ok{background:var(--ok-bg);border-color:#c9e9d8;color:#0f6b43}
+.test-result.err{background:var(--err-bg);border-color:#f3d0cb;color:#a83325}
+.test-result .r1{font-weight:600;display:flex;align-items:center;gap:7px}
+.test-result .r2{margin-top:4px;opacity:.85;word-break:break-all;font-family:Consolas,monospace;font-size:10.5px}
+.sys-grid{display:grid;grid-template-columns:1fr 1fr;gap:11px}
+.sys-item{background:var(--surface-2);border-radius:9px;padding:9px 11px}
+.sys-item .k{font-size:10.5px;color:var(--ink-3)}
+.sys-item .v{font-size:12.5px;font-weight:600;margin-top:2px;word-break:break-all}
+.sys-item .v.small{font-size:11px;font-weight:500;font-family:Consolas,monospace;color:var(--ink-2)}
+.meter{height:5px;border-radius:3px;background:#e6e6ea;overflow:hidden;margin-top:6px}
+.meter i{display:block;height:100%;background:linear-gradient(90deg,#4b53d6,#7b83ea);border-radius:3px}
+.sep{height:1px;background:var(--border);margin:14px 0}
+.ro-list{display:flex;flex-direction:column;gap:7px}
+.ro-row{display:flex;justify-content:space-between;font-size:12px}
+.ro-row .k{color:var(--ink-3)}
+.ro-row .v{font-weight:600;font-variant-numeric:tabular-nums}
+
+/* ============ 抽屉 ============ */
+.drawer-mask{
+  position:fixed;inset:0;background:rgba(20,20,30,.28);opacity:0;pointer-events:none;
+  transition:opacity .2s;z-index:60;backdrop-filter:blur(1px);
+}
+.drawer-mask.on{opacity:1;pointer-events:auto}
+.drawer{
+  position:fixed;top:0;right:0;bottom:0;width:430px;max-width:92vw;background:var(--surface);
+  border-left:1px solid var(--border);box-shadow:var(--shadow-lg);z-index:61;
+  transform:translateX(100%);transition:transform .26s cubic-bezier(.32,.72,.3,1);
+  display:flex;flex-direction:column;
+}
+.drawer.on{transform:none}
+.drawer-head{padding:15px 18px;border-bottom:1px solid var(--border);display:flex;align-items:flex-start;gap:10px}
+.drawer-head h3{margin:0;font-size:15px;font-weight:640;line-height:1.35}
+.drawer-head .sub{font-size:11px;color:var(--ink-3);margin-top:2px}
+.drawer-body{flex:1;overflow-y:auto;padding:16px 18px}
+.drawer-foot{padding:12px 18px;border-top:1px solid var(--border);display:flex;gap:8px;background:var(--surface-2)}
+.close-x{
+  margin-left:auto;width:26px;height:26px;border-radius:7px;border:0;background:transparent;
+  cursor:pointer;display:grid;place-items:center;color:var(--ink-3);flex:0 0 26px;
+}
+.close-x:hover{background:var(--surface-3);color:var(--ink)}
+.close-x svg{width:14px;height:14px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round}
+
+.script{background:var(--surface-2);border:1px solid var(--border);border-radius:10px;padding:11px 12px;font-size:12px;line-height:1.85}
+.script .line{display:flex;gap:8px;margin-bottom:5px}
+.script .role{flex:0 0 46px;font-size:10.5px;font-weight:600;color:var(--accent);text-align:right;padding-top:2px}
+.script .role.r2{color:var(--ok)}
+.script .role.r3{color:#a83e67}
+.script .role.nar{color:var(--ink-3)}
+.script .txt{color:var(--ink-2);flex:1}
+
+/* ============ 弹窗 ============ */
+.modal-mask{
+  position:fixed;inset:0;background:rgba(20,20,30,.34);z-index:70;
+  display:grid;place-items:center;opacity:0;pointer-events:none;transition:opacity .18s;
+  backdrop-filter:blur(2px);padding:20px;
+}
+.modal-mask.on{opacity:1;pointer-events:auto}
+.modal{
+  width:480px;max-width:100%;background:var(--surface);border-radius:15px;
+  box-shadow:var(--shadow-lg);transform:translateY(8px) scale(.99);transition:transform .2s;
+  overflow:hidden;
+}
+.modal-mask.on .modal{transform:none}
+.modal-head{padding:16px 18px 12px;border-bottom:1px solid var(--border)}
+.modal-head h3{margin:0;font-size:15px;font-weight:640}
+.modal-head p{margin:3px 0 0;font-size:11.5px;color:var(--ink-3)}
+.modal-body{padding:15px 18px;display:flex;flex-direction:column;gap:13px;max-height:62vh;overflow-y:auto}
+.field label{display:block;font-size:11.5px;font-weight:600;color:var(--ink-2);margin-bottom:6px}
+.field .hint{font-size:10.5px;color:var(--ink-3);margin-top:5px;line-height:1.5}
+.input,.select{
+  width:100%;height:32px;padding:0 10px;border:1px solid var(--border-2);border-radius:8px;
+  background:var(--surface);font-size:12.5px;color:var(--ink);font-family:inherit;outline:none;transition:.14s;
+}
+.input:focus,.select:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(75,83,214,.12)}
+.modes{display:grid;grid-template-columns:repeat(3,1fr);gap:7px}
+.mode{
+  border:1px solid var(--border);border-radius:9px;padding:9px;cursor:pointer;transition:.14s;
+  background:var(--surface);
+}
+.mode:hover{border-color:var(--border-2)}
+.mode.on{border-color:var(--accent);background:var(--accent-bg);box-shadow:0 0 0 2px rgba(75,83,214,.1)}
+.mode .t{font-size:11.5px;font-weight:600;color:var(--ink)}
+.mode .d{font-size:10px;color:var(--ink-3);margin-top:2px;line-height:1.4}
+.slider-row{display:flex;align-items:center;gap:11px}
+input[type=range]{
+  flex:1;-webkit-appearance:none;height:4px;border-radius:2px;background:var(--surface-3);outline:none;
+}
+input[type=range]::-webkit-slider-thumb{
+  -webkit-appearance:none;width:14px;height:14px;border-radius:50%;background:var(--accent);
+  border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.2);cursor:pointer;
+}
+.slider-val{font-size:12.5px;font-weight:600;font-variant-numeric:tabular-nums;width:38px;text-align:right}
+.switch-row{display:flex;align-items:center;gap:10px;padding:9px 11px;border:1px solid var(--border);border-radius:9px}
+.switch-row .txt{flex:1}
+.switch-row .t{font-size:12px;font-weight:500}
+.switch-row .d{font-size:10.5px;color:var(--ink-3);margin-top:1px}
+.sw{width:34px;height:19px;border-radius:10px;background:#d8d8e0;position:relative;cursor:pointer;transition:.16s;flex:0 0 34px;border:0;padding:0}
+.sw::after{content:"";position:absolute;top:2px;left:2px;width:15px;height:15px;border-radius:50%;background:#fff;transition:.16s;box-shadow:0 1px 2px rgba(0,0,0,.2)}
+.sw.on{background:var(--accent)}
+.sw.on::after{left:17px}
+.modal-foot{padding:12px 18px;border-top:1px solid var(--border);display:flex;gap:8px;justify-content:flex-end;background:var(--surface-2)}
+
+/* ============ 播放条 ============ */
+.playbar{
+  position:fixed;left:214px;right:0;bottom:0;height:56px;background:rgba(255,255,255,.94);
+  backdrop-filter:blur(12px);border-top:1px solid var(--border);z-index:55;
+  display:none;align-items:center;gap:13px;padding:0 22px;
+}
+.playbar.on{display:flex}
+.pb-info{min-width:150px}
+.pb-info .t{font-size:12px;font-weight:600}
+.pb-info .s{font-size:10.5px;color:var(--ink-3)}
+.pb-main{flex:1;display:flex;align-items:center;gap:11px}
+.pb-btn{
+  width:31px;height:31px;border-radius:50%;border:0;background:var(--ink);color:#fff;
+  display:grid;place-items:center;cursor:pointer;flex:0 0 31px;
+}
+.pb-btn svg{width:12px;height:12px;fill:#fff;stroke:none}
+.wave{flex:1;display:flex;align-items:center;gap:2px;height:26px;overflow:hidden}
+.wave i{flex:1;background:#d9d9e2;border-radius:1px;min-width:2px}
+.wave i.p{background:var(--accent)}
+.pb-time{font-size:11px;color:var(--ink-3);font-variant-numeric:tabular-nums}
+
+/* ============ Toast ============ */
+.toast-wrap{position:fixed;right:20px;bottom:20px;z-index:90;display:flex;flex-direction:column;gap:8px;align-items:flex-end}
+.toast{
+  background:#1c1c22;color:#f2f2f6;font-size:12px;padding:9px 13px;border-radius:9px;
+  box-shadow:0 8px 24px rgba(0,0,0,.24);display:flex;align-items:center;gap:8px;
+  animation:toastIn .22s ease;max-width:340px;
+}
+.toast .k{width:5px;height:5px;border-radius:50%;background:#7b83ea;flex:0 0 5px}
+@keyframes toastIn{from{opacity:0;transform:translateY(6px) scale(.98)}to{opacity:1;transform:none}}
+.toast.out{opacity:0;transform:translateY(4px);transition:.2s}
+
+@media(max-width:1180px){
+  .book-cards{grid-template-columns:1fr}
+  .voice-grid{grid-template-columns:repeat(2,1fr)}
+  .two-col{grid-template-columns:1fr}
+  .book-detail{grid-template-columns:1fr}
+  .job-layout{grid-template-columns:1fr}
+  .metrics{grid-template-columns:repeat(2,1fr)}
+}
+@media(max-width:820px){
+  .sidebar{display:none}
+  .playbar{left:0}
+  .voice-grid{grid-template-columns:1fr}
+  .jd-grid{grid-template-columns:repeat(2,1fr)}
+}
+</style>
+</head>
+<body>
+<div class="app">
+  <!-- ================= 侧栏 ================= -->
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-mark">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+          <path d="M2 6.2v3.6M5 3.4v9.2M8 1.8v12.4M11 4.6v6.8M14 6.6v2.8" stroke="#fff" stroke-width="1.7" stroke-linecap="round"/>
+        </svg>
+      </div>
+      <div>
+        <div class="brand-name">Book2Audio</div>
+        <div class="brand-sub">有声书制作台</div>
+      </div>
+    </div>
+
+    <div class="nav-label">工作台</div>
+    <nav class="nav" id="nav">
+      <button class="nav-item active" data-view="overview">
+        <svg viewBox="0 0 20 20"><rect x="3" y="3" width="6" height="6" rx="1.4"/><rect x="11" y="3" width="6" height="6" rx="1.4"/><rect x="3" y="11" width="6" height="6" rx="1.4"/><rect x="11" y="11" width="6" height="6" rx="1.4"/></svg>
+        <span>总览</span>
+      </button>
+      <button class="nav-item" data-view="books">
+        <svg viewBox="0 0 20 20"><path d="M4 3.5h8a2 2 0 012 2v11H6a2 2 0 01-2-2z"/><path d="M14 16.5h1.5a1 1 0 001-1v-9"/><path d="M7 7h5M7 10h5"/></svg>
+        <span>书目</span><span class="count">3</span>
+      </button>
+      <button class="nav-item" data-view="jobs">
+        <svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="7"/><path d="M10 6.4V10l2.6 1.6"/></svg>
+        <span>任务</span><span class="count">1</span>
+      </button>
+      <button class="nav-item" data-view="voices">
+        <svg viewBox="0 0 20 20"><rect x="7.5" y="2.6" width="5" height="9" rx="2.5"/><path d="M4.6 9.4a5.4 5.4 0 0010.8 0M10 14.8v2.6"/></svg>
+        <span>音色库</span><span class="count">54</span>
+      </button>
+      <button class="nav-item" data-view="outputs">
+        <svg viewBox="0 0 20 20"><path d="M3 12.5V7.5M6.5 15V5M10 16.5v-13M13.5 14V6M17 11.5v-3"/></svg>
+        <span>成品库</span><span class="count">30</span>
+      </button>
+      <button class="nav-item" data-view="cast">
+        <svg viewBox="0 0 20 20"><circle cx="7" cy="7" r="3"/><path d="M2.5 16.5c0-2.6 2-4.5 4.5-4.5s4.5 1.9 4.5 4.5"/><path d="M13 5.2a2.6 2.6 0 010 5M14.2 12.4c1.9.5 3.3 2 3.3 4.1"/></svg>
+        <span>选角</span><span class="count" id="navCast">—</span>
+      </button>
+      <button class="nav-item" data-view="settings">
+        <svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="2.5"/><path d="M10 2.8v1.9M10 15.3v1.9M2.8 10h1.9M15.3 10h1.9M4.9 4.9l1.3 1.3M13.8 13.8l1.3 1.3M15.1 4.9l-1.3 1.3M6.2 13.8l-1.3 1.3"/></svg>
+        <span>设置</span>
+      </button>
+    </nav>
+
+    <div class="sidebar-foot">
+      <div class="engine-card">
+        <div class="engine-row"><i class="dot live"></i>Qwen3-TTS 1.7B</div>
+        <div class="engine-meta">RTX 4060 Ti · 8GB<br>VoiceDesign · 12Hz</div>
+        <div class="vram"><i id="vramBar"></i></div>
+        <div class="engine-meta" id="vramText" style="margin-top:5px">显存 — / — GB</div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- ================= 主区 ================= -->
+  <div class="main">
+    <header class="topbar">
+      <div class="crumb" id="crumb"><b>总览</b></div>
+      <div class="top-right">
+        <span class="pill-live" id="enginePill"><i class="dot idle"></i>演示数据</span>
+        <button class="btn btn-primary" data-act="open-modal">
+          <svg viewBox="0 0 20 20"><path d="M10 4.5v11M4.5 10h11"/></svg>
+          新建制作
+        </button>
+      </div>
+    </header>
+    <div class="scroll" id="root"></div>
+  </div>
+</div>
+
+<!-- 抽屉 -->
+<div class="drawer-mask" id="drawerMask"></div>
+<aside class="drawer" id="drawer">
+  <div class="drawer-head">
+    <div>
+      <h3 id="dTitle">第 3 章</h3>
+      <div class="sub" id="dSub">归途灯火</div>
+    </div>
+    <button class="close-x" data-act="close-drawer" aria-label="关闭">
+      <svg viewBox="0 0 20 20"><path d="M5 5l10 10M15 5L5 15"/></svg>
+    </button>
+  </div>
+  <div class="drawer-body" id="dBody"></div>
+  <div class="drawer-foot">
+    <button class="btn" data-act="d-play">试听本章</button>
+    <button class="btn" data-act="d-rerun">重跑本章</button>
+    <button class="btn btn-ghost" style="margin-left:auto" data-act="d-script-file">复制剧本路径</button>
+  </div>
+</aside>
+
+<!-- 新建任务弹窗 -->
+<div class="modal-mask" id="modalMask">
+  <div class="modal">
+    <div class="modal-head">
+      <h3>新建制作任务</h3>
+      <p>标注 → 音色校验 → 合成 → 响度标准化 → 出 mp3</p>
+    </div>
+    <div class="modal-body">
+      <div class="field">
+        <label>书目</label>
+        <select class="select" id="mBook">
+          <option>归途灯火</option>
+          <option>旧朝风云</option>
+          <option>远行记</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>章节范围</label>
+        <input class="input" id="mRange" placeholder="留空 = 所有未完成章节" value="2-30" />
+        <div class="hint">支持 1-10 / 3,7,9 / 2-4,8；本书 460 章，已完成 15 章</div>
+      </div>
+      <div class="field">
+        <label>语速倍率</label>
+        <div class="slider-row">
+          <input type="range" id="mTempo" min="0.7" max="1.3" step="0.01" value="0.95" />
+          <span class="slider-val" id="mTempoVal">0.95</span>
+        </div>
+        <div class="hint">哲理/严肃文本建议 0.88–0.92，网文 1.0；超出 0.7–1.3 会产生可闻失真</div>
+      </div>
+      <div class="field">
+        <label>运行模式</label>
+        <div class="modes" id="mModes">
+          <div class="mode on" data-mode="full"><div class="t">完整流水线</div><div class="d">标注 + 合成 + 后期</div></div>
+          <div class="mode" data-mode="annotate"><div class="t">只做标注</div><div class="d">省 GPU 时间</div></div>
+          <div class="mode" data-mode="synth"><div class="t">直接合成</div><div class="d">复用已有剧本</div></div>
+        </div>
+      </div>
+      <div class="switch-row">
+        <div class="txt">
+          <div class="t">强制重跑</div>
+          <div class="d">忽略断点，换音色后必须开启</div>
+        </div>
+        <button class="sw" id="mForce" aria-label="强制重跑"></button>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" data-act="close-modal">取消</button>
+      <button class="btn btn-primary" data-act="submit-job">启动任务</button>
+    </div>
+  </div>
+</div>
+
+<!-- 导入书籍弹窗 -->
+<div class="modal-mask" id="importMask">
+  <div class="modal">
+    <div class="modal-head">
+      <h3>导入新书</h3>
+      <p>支持 .epub / .txt · 解析后自动分章并统计人物出场</p>
+    </div>
+    <div class="modal-body">
+      <div class="field">
+        <label>选择文件</label>
+        <input type="file" id="importFile" accept=".epub,.txt" class="input" style="padding-top:6px" />
+        <div class="hint">epub 按 spine 顺序切章；txt 按「第X章」切分，没有章节标记则每 2500 字一节</div>
+      </div>
+      <div class="field">
+        <label>书名</label>
+        <input class="input" id="importName" placeholder="留空则用文件名" />
+        <div class="hint">会在 data\books\ 下创建同名目录，重名会被拒绝</div>
+      </div>
+      <div id="importResult"></div>
+      <div class="note info">解析只是分章和统计人物，不占用 GPU。导入完还需要确认人物性别年龄、分配音色，才能开始合成。</div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" data-act="close-import">取消</button>
+      <button class="btn btn-primary" data-act="do-import" id="importBtn">开始导入</button>
+    </div>
+  </div>
+</div>
+
+<!-- 播放条 -->
+<div class="playbar" id="playbar">
+  <div class="pb-info">
+    <div class="t" id="pbTitle">第3章 林志远的悔恨</div>
+    <div class="s" id="pbSub">归途灯火 · 07:27</div>
+  </div>
+  <div class="pb-main">
+    <button class="pb-btn" id="pbToggle"><svg viewBox="0 0 16 16"><path d="M4.5 3l8 5-8 5z"/></svg></button>
+    <div class="wave" id="pbWave"></div>
+    <div class="pb-time" id="pbTime">03:12 / 07:27</div>
+  </div>
+  <button class="btn btn-sm" data-act="pb-download">下载</button>
+</div>
+
+<div class="toast-wrap" id="toastWrap"></div>
+
+<script>
+/* =========================================================
+   Book2Audio 前端原型
+   数据取自 data/books、outputs/_state、data/cast.json 的真实快照
+   所有写操作（启动任务/重跑/导出）仅做交互演示，未接后端
+   ========================================================= */
+
+const RANGE = {min: 60, max: 330};
+
+/* 题材标签是前端装饰，服务端没有这个信息，按书名兜底 */
+const GENRE = {'归途灯火':'都市成长 · 网文','旧朝风云':'历史穿越 · 网文','远行记':'文学 · 哲理'};
+
+/* 下面三组是离线兜底数据：直接用浏览器打开 file:// 时用它们渲染，
+   通过 server.py 打开时会被真实数据整体替换。 */
+let BOOKS = [
+  {
+    id: '归途灯火',
+    genre: '都市成长 · 网文',
+    total: 320,
+    done: [3,4,6,8,9,10,11,12,13,14,15,16,17,18,19],
+    synth: [2],
+    failed: {5: '标注退出码 1（LLM 返回空）'},
+    cast: {7: '需要的角色未分配音色'},
+    mp3: 16,
+    voiceCount: 34,
+    tempo: 0.95,
+    avgDur: 456,
+    titles: {1:'初到小城',2:'临别的嘱托',3:'旧信',4:'夜雨',5:'沉默的父亲',6:'老师的鼓励',7:'巷口的冲突',8:'生活的河流',9:'少年的心事',10:'误会',11:'想挣钱',12:'修车铺',13:'楼上的邻居',14:'谁在背后',15:'世间有光',16:'修车铺老板',17:'亲人',18:'旧宅的灯',19:'离家之前'}
+  },
+  {
+    id: '旧朝风云',
+    genre: '历史穿越 · 网文',
+    total: 900,
+    done: [1],
+    synth: [],
+    failed: {},
+    cast: {},
+    mp3: 2,
+    voiceCount: 0,
+    tempo: 1.0,
+    avgDur: 468,
+    titles: {1:'边关急报',2:'朝堂暗流',3:'旧臣的抉择',4:'一步之遥',5:'御前对答',6:'大狱风波',7:'旧誓难忘',8:'谁为明君',9:'陵寝之谜',10:'六国之议',11:'宫门之外',12:'朝中无人',13:'父子之间',14:'危城之约'}
+  },
+  {
+    id: '远行记',
+    genre: '文学 · 哲理',
+    total: 12,
+    done: [1,2,3,4,5,6,7,8,9,10,11,12],
+    synth: [],
+    failed: {},
+    cast: {},
+    mp3: 12,
+    voiceCount: 6,
+    tempo: 0.9,
+    avgDur: 1120,
+    titles: {1:'出发',2:'渡口',3:'山中',4:'顿悟',5:'城中',6:'尘世',7:'岁月',8:'河岸',9:'旅人',10:'归途',11:'余音',12:'重逢'}
+  }
+];
+
+let VOICES = [
+  {role:'旁白', gender:'male', age:40, f0:[95,145],   lead:true,  instruct:'四十岁男性旁白，音色沉稳中性，语速平缓，语调自然不过度起伏，适合长篇讲书。'},
+  {role:'林深', gender:'male', age:16, f0:[120,190],  instruct:'十六岁少年，声音清亮干净，但避免娃娃音，音色偏薄而不尖，像普通高中生。'},
+  {role:'苏晚', gender:'female', age:16, f0:[240,290],instruct:'十六岁少女，音色明亮活泼，说话轻快有朝气，声音干净不成熟。'},
+  {role:'周大海', gender:'male', age:45, f0:[92,135], instruct:'四十五岁男性，音色偏厚带点颗粒感，说话直爽，语速中等，有生活气息。'},
+  {role:'高振国', gender:'male', age:50, f0:[82,120], instruct:'五十岁男性，音色低沉威严，咬字硬朗有力，语气克制但有压迫感。'},
+  {role:'周正声', gender:'male', age:45, f0:[92,140], instruct:'四十五岁男性，音色厚实平稳，说话有分量，尾音干脆不拖沓。'},
+  {role:'小陈', gender:'male', age:22, f0:[120,165],  instruct:'二十二岁男青年，音色偏亮，语速偏快，说话带点市井气。'},
+  {role:'冯志远', gender:'male', age:20, f0:[135,190],instruct:'二十岁男青年，音色偏亮嗓门大，说话带笑意，不尖细、不带女声。'},
+  {role:'老爷子', gender:'male', age:72, f0:[82,125], instruct:'七十二岁老人，音色苍老沙哑，气息偏弱，语速缓慢，说话有长辈的温厚。'},
+  {role:'高雪', gender:'female', age:28, f0:[190,250],instruct:'二十八岁女性，音色偏低清冷干练，咬字利落，语气果断不拖沓。'},
+  {role:'舅妈', gender:'female', age:48, f0:[178,230],instruct:'四十八岁女性，音色偏温润，略带沙哑，说话轻而迟缓，语气柔和。'},
+  {role:'周静', gender:'female', age:35, f0:[230,295],instruct:'三十五岁女性，音色偏尖锐，说话急促，带点不耐烦和防备感。'},
+  {role:'王梅', gender:'female', age:40, f0:[195,255],instruct:'四十岁女性，音色温和清晰，咬字标准，语气耐心有分寸。'},
+  {role:'高悦', gender:'female', age:28, f0:[190,235],instruct:'二十八岁女性，音色轻柔，气息偏弱，说话慢而轻。'},
+  {role:'方奶奶', gender:'female', age:72, f0:[175,230],instruct:'七十二岁老太太，音色苍老干瘪，气息弱，语速缓慢，带长辈的慈祥。'}
+];
+
+let JOBS = [
+  {
+    id:'旧朝风云_20261204_100708', book:'旧朝风云', status:'finished', alive:false,
+    mode:'full', started:'2026-12-04 10:07:09', finished:'2026-12-04 10:07:32',
+    targets:1, done:1, current:null,
+    tempo:null, log:'logs/jobs/旧朝风云_20261204_100708.log'
+  }
+];
+
+const state = {view:'overview', book:'归途灯火', filter:'all', job:0, chapter:null};
+
+/* ---------------- 工具函数 ---------------- */
+const $ = (id) => document.getElementById(id);
+const fmtInt = (n) => n.toLocaleString('en-US');
+
+function chapterState(book, num) {
+  if (book.done.indexOf(num) > -1) return 'done';
+  if ((book.synth || []).indexOf(num) > -1) return 'synth';
+  if ((book.interrupted || []).indexOf(num) > -1) return 'interrupted';
+  if (book.failed[num]) return 'failed';
+  if (book.cast[num]) return 'cast';
+  return 'pending';
+}
+function stats(b) {
+  const problem = Object.keys(b.failed).length + Object.keys(b.cast).length;
+  return {
+    done: b.done.length,
+    problem,
+    pending: b.total - b.done.length - problem - b.synth.length - (b.interrupted || []).length,
+    pct: (b.done.length / b.total * 100)
+  };
+}
+function titleOf(b, num) {
+  return b.titles[num] ? '第' + num + '章 ' + b.titles[num] : '第' + num + ' 章';
+}
+function mmss(sec) {
+  const m = Math.floor(sec / 60), s = Math.round(sec % 60);
+  return m + ':' + String(s).padStart(2, '0');
+}
+function durationText(job) {
+  if (!job.started || !job.finished) return job.alive ? '运行中' : '—';
+  const a = new Date(String(job.started).replace(' ', 'T'));
+  const b = new Date(String(job.finished).replace(' ', 'T'));
+  const s = Math.round((b - a) / 1000);
+  if (!isFinite(s) || s < 0) return '—';
+  if (s < 60) return s + ' 秒';
+  if (s < 3600) return Math.floor(s / 60) + ' 分 ' + (s % 60) + ' 秒';
+  return Math.floor(s / 3600) + ' 时 ' + Math.floor((s % 3600) / 60) + ' 分';
+}
+function hoursText(chapters) {
+  const h = chapters * 13 / 60;
+  if (h < 1) return Math.round(h * 60) + ' 分钟';
+  if (h < 48) return Math.round(h) + ' 小时';
+  return (h / 24).toFixed(1) + ' 天';
+}
+function toast(msg) {
+  const el = document.createElement('div');
+  el.className = 'toast';
+  el.innerHTML = '<i class="k"></i><span>' + msg + '</span>';
+  $('toastWrap').appendChild(el);
+  setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 220); }, 2400);
+}
+async function postJSON(url, body) {
+  try {
+    const r = await fetch(url, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(body || {})
+    });
+    return await r.json();
+  } catch (e) {
+    return {ok: false, error: '请求失败：' + e};
+  }
+}
+
+async function refresh() {
+  try {
+    const r = await fetch('/api/state', {cache: 'no-store'});
+    if (r.ok) applyState(await r.json());
+  } catch (e) { /* 忽略，保留当前数据 */ }
+  render();
+}
+
+/* ---------------- 模型权重 ---------------- */
+async function loadModels() {
+  try {
+    const r = await fetch('/api/models', {cache: 'no-store'});
+    if (!r.ok) return;
+    const d = await r.json();
+    MODELS = d.models || null;
+    MODEL_ENDPOINT = d.source || 'ModelScope';
+  } catch (e) { /* 服务未启动时保持原样 */ }
+}
+
+function refreshModelRows() {
+  const box = $('modelList');
+  if (box && MODELS) box.innerHTML = MODELS.map(modelRow).join('');
+  const badge = $('modelBadge');
+  if (badge) badge.outerHTML = modelSummaryBadge();
+}
+
+function pollModels() {
+  if (MODEL_TIMER) return;
+  MODEL_TIMER = setInterval(async () => {
+    await loadModels();
+    if (state.view === 'settings') refreshModelRows();
+    // 全部下载结束就停掉轮询，避免空转
+    if (!(MODELS || []).some(m => m.downloading)) {
+      clearInterval(MODEL_TIMER);
+      MODEL_TIMER = null;
+    }
+  }, 2500);
+}
+
+function clock(sec) {
+  sec = Math.max(0, Math.floor(sec || 0));
+  return Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0');
+}
+
+function fmtSize(n) {
+  if (!n) return '—';
+  const u = ['B', 'KB', 'MB', 'GB'];
+  let i = 0;
+  while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+  return (i === 0 ? Math.round(n) : n.toFixed(1)) + ' ' + u[i];
+}
+
+function durSum(sec) {
+  const h = Math.floor(sec / 3600);
+  const m = Math.round((sec % 3600) / 60);
+  return (h ? h + ' 时 ' : '') + m + ' 分';
+}
+
+function ring(pct, size) {
+  const r = 17, c = 2 * Math.PI * r, off = c * (1 - Math.min(pct, 100) / 100);
+  const col = pct >= 99 ? '#128a55' : '#4b53d6';
+  return '<svg class="ring" width="' + size + '" height="' + size + '" viewBox="0 0 44 44">' +
+    '<circle cx="22" cy="22" r="' + r + '" fill="none" stroke="#ececf1" stroke-width="3.5"/>' +
+    '<circle cx="22" cy="22" r="' + r + '" fill="none" stroke="' + col + '" stroke-width="3.5" ' +
+    'stroke-linecap="round" stroke-dasharray="' + c.toFixed(1) + '" stroke-dashoffset="' + off.toFixed(1) + '" ' +
+    'transform="rotate(-90 22 22)"/>' +
+    '<text x="22" y="25.5" text-anchor="middle" font-size="10.5" font-weight="600" fill="' + col + '">' +
+    (pct >= 10 ? Math.round(pct) : pct.toFixed(1)) + '</text></svg>';
+}
+function stateBadge(s) {
+  if (s === 'done') return '<span class="badge ok">已完成</span>';
+  if (s === 'synth') return '<span class="badge busy">合成中</span>';
+  if (s === 'interrupted') return '<span class="badge warn">已中断</span>';
+  if (s === 'failed') return '<span class="badge err">失败</span>';
+  if (s === 'cast') return '<span class="badge warn">缺音色</span>';
+  return '<span class="badge mute">未开始</span>';
+}
+
+/* ---------------- 总览 ---------------- */
+function viewOverview() {
+  const totCh = BOOKS.reduce((a, b) => a + b.total, 0);
+  const totDone = BOOKS.reduce((a, b) => a + b.done.length, 0);
+  const totMp3 = BOOKS.reduce((a, b) => a + b.mp3, 0);
+  const totProb = BOOKS.reduce((a, b) => a + Object.keys(b.failed).length + Object.keys(b.cast).length, 0);
+  const remaining = totCh - totDone - totProb;
+  const job = JOBS.length ? JOBS[Math.min(state.job, JOBS.length - 1)] : null;
+
+  const cards = BOOKS.map(b => {
+    const s = stats(b);
+    return '<div class="book-card" data-act="pick-book" data-book="' + b.id + '" data-goto="books">' +
+      '<div class="book-card-top"><div><h3>' + b.id + '</h3><div class="genre">' + b.genre + '</div></div>' +
+      ring(s.pct, 44) + '</div>' +
+      '<div class="book-stats"><span><b>' + fmtInt(b.total) + '</b> 章</span>' +
+      '<span><b>' + s.done + '</b> 已完成</span><span><b>' + b.mp3 + '</b> mp3</span></div>' +
+      '<div class="bar"><i class="seg-done" style="width:' + (s.done / b.total * 100).toFixed(2) + '%"></i>' +
+      '<i class="seg-fail" style="width:' + (s.problem / b.total * 100).toFixed(2) + '%"></i></div>' +
+      '<div class="book-foot"><span>' + (s.problem ? s.problem + ' 章待处理' : '无异常') + '</span>' +
+      '<span class="spacer"></span><span>' + (s.pending > 0 ? '剩余约 ' + hoursText(s.pending) : '已全部完成') + '</span></div></div>';
+  }).join('');
+
+  return '<div class="page">' +
+    '<div class="page-head"><div><h1>制作总览</h1><p>3 本书 · ' + fmtInt(totCh) + ' 章 · 引擎 Qwen3-TTS 12Hz 1.7B</p></div>' +
+    '<div class="spacer"></div><button class="btn" data-act="refresh-all">' +
+    '<svg viewBox="0 0 20 20"><path d="M16 10a6 6 0 11-1.8-4.3M16 4v4h-4"/></svg>刷新</button></div>' +
+
+    '<div class="metrics">' +
+    metric('总章节', fmtInt(totCh), '三本书合计', '') +
+    metric('已完成', fmtInt(totDone), '占 ' + (totDone / totCh * 100).toFixed(1) + '%', 'ok') +
+    metric('成品 mp3', fmtInt(totMp3), '含后期标准化', '') +
+    metric('待处理', String(totProb), '失败 / 缺音色', totProb ? 'warn' : '') +
+    '</div>' +
+
+    '<div class="section-title">书目进度<span class="spacer"></span>' +
+    (BOOKS.length
+      ? '<span style="font-weight:400;color:var(--ink-3);font-size:11px">剩余 ' +
+        fmtInt(remaining) + ' 章 · 按 13 分钟/章估算</span>'
+      : '') + '</div>' +
+    (BOOKS.length
+      ? '<div class="book-cards">' + cards + '</div>'
+      : emptyBooks('这个项目本身不附带书籍、模型和成品。先在 data\\books 下放一本书并解析分章，回到这里就能开始制作。')) +
+
+    '<div class="two-col">' +
+      overviewTaskCard(job) +
+
+      '<div class="panel"><div class="panel-head"><span class="panel-title">单章耗时基准</span><span class="spacer"></span>' +
+      '<span style="font-size:10.5px;color:var(--ink-3)">RTX 4060 Ti 实测</span></div>' +
+      '<div class="panel-body">' +
+        '<div class="phase-list">' +
+        phase('标注', 82, '50 秒') + phase('音色', 100, '一次性') + phase('合成', 96, '13 分') + phase('后期', 99, '1 分') +
+        '</div>' +
+        '<div class="divider" style="margin:13px 0 10px"></div>' +
+        '<div class="kv"><span class="k">单章合计</span><span class="v">约 15 分钟</span></div>' +
+        '<div class="kv"><span class="k">《归途灯火》全书</span><span class="v">约 96 小时</span></div>' +
+        '<div class="kv"><span class="k">《旧朝风云》全书</span><span class="v">约 350 小时</span></div>' +
+        '<div style="font-size:10.5px;color:var(--ink-3);margin-top:9px;line-height:1.55">合成是当前瓶颈，GPU 同时只能驻留一个 1.7B 模型。</div>' +
+      '</div></div>' +
+    '</div>' +
+  '</div>';
+}
+function overviewTaskCard(job) {
+  if (!job) {
+    return '<div class="panel"><div class="panel-head"><span class="panel-title">最近任务</span>' +
+      '<span class="spacer"></span></div><div class="panel-body">' +
+      '<div style="font-size:12px;color:var(--ink-3);padding:8px 0 12px">还没有任务记录。' +
+      '点「新建制作」选一本书开始跑。</div>' +
+      '<button class="btn btn-primary" data-act="open-modal">新建制作</button></div></div>';
+  }
+  const pct = job.targets ? (job.done / job.targets * 100) : 0;
+  const alive = !!job.alive;
+  const left = Math.max(job.targets - job.done, 0);
+  // 进度基准是「本次任务的目标章节」，不是全书——只补跑 1 章时 1/1 看着像全书做完了，
+  // 所以这里补一句全书口径，避免误读。
+  const book = BOOKS.find(x => x.id === job.book);
+  const bookLeft = book ? Math.max(book.total - book.done.length -
+    Object.keys(book.failed).length - Object.keys(book.cast).length, 0) : null;
+  return '<div class="panel"><div class="panel-head"><span class="panel-title">最近任务</span>' +
+    (alive ? '<span class="badge busy">运行中</span>' : '<span class="badge mute">已结束</span>') +
+    '<span class="spacer"></span>' +
+    '<button class="btn btn-sm btn-ghost" data-act="goto" data-view="jobs">查看详情</button></div>' +
+    '<div class="panel-body task-mini">' +
+      '<div class="task-mini-top"><i class="dot ' + (alive ? 'busy' : 'idle') + '"></i>' +
+      '<span class="jobid">' + job.id + '</span><span style="flex:1"></span>' +
+      '<span style="font-size:11px;color:var(--ink-3)">' + (job.started || '').slice(11) + ' 启动</span></div>' +
+      '<div class="progress-line"><b>' + job.done + '</b><span>/ ' + fmtInt(job.targets) + ' 章</span>' +
+      '<span style="margin-left:auto;color:var(--ink-3)">' + (alive ? '进程存活' : '进程已退出') + '</span></div>' +
+      '<div class="bar"><i class="seg-done" style="width:' + Math.max(pct, 0.4).toFixed(2) + '%"></i></div>' +
+      (left > 0
+        ? '<div class="note info">本次目标还剩 ' + fmtInt(left) + ' 章。重新启动会从断点自动续跑。' +
+          (bookLeft ? '全书仍有 ' + fmtInt(bookLeft) + ' 章未处理。' : '') + '</div>'
+        : '<div class="note info">本次目标范围 ' + job.targets + ' 章已全部完成。' +
+          (bookLeft ? '《' + job.book + '》全书仍有 ' + fmtInt(bookLeft) + ' 章未处理。' : '') + '</div>') +
+      '<div style="display:flex;gap:8px"><button class="btn btn-primary" data-act="open-modal">继续制作</button>' +
+      '<button class="btn" data-act="goto" data-view="jobs">查看日志</button></div>' +
+    '</div></div>';
+}
+
+function metric(k, v, sub, tone) {
+  return '<div class="metric"><div class="k">' + k + '</div><div class="v">' + v + '</div>' +
+    '<div class="sub">' + sub + '</div></div>';
+}
+function phase(nm, pct, val) {
+  return '<div class="phase"><span class="nm">' + nm + '</span>' +
+    '<span class="track"><i style="width:' + pct + '%"></i></span>' +
+    '<span class="val">' + val + '</span></div>';
+}
+
+/* ---------------- 书目 ---------------- */
+function viewBooks() {
+  if (!BOOKS.length) {
+    return '<div class="page">' +
+      '<div class="page-head"><div><h1>书目</h1>' +
+      '<p>章节级状态 · 点击任意章节查看剧本与合成记录</p></div></div>' +
+      emptyBooks() + '</div>';
+  }
+  const b = BOOKS.find(x => x.id === state.book) || BOOKS[0];
+  const s = stats(b);
+
+  const sw = BOOKS.map(x => {
+    const p = (x.done.length / x.total * 100);
+    return '<button class="' + (x.id === b.id ? 'on' : '') + '" data-act="pick-book" data-book="' + x.id + '">' +
+      x.id + '<span class="pct">' + p.toFixed(p < 10 ? 1 : 0) + '%</span></button>';
+  }).join('');
+
+  const counts = {all: b.total, done: s.done, problem: s.problem, pending: s.pending};
+  const filterDef = [['all','全部'],['done','已完成'],['problem','待处理'],['pending','未开始']];
+  const chips = filterDef.map(f =>
+    '<button class="chip ' + (state.filter === f[0] ? 'on' : '') + '" data-act="filter" data-filter="' + f[0] + '">' +
+    f[1] + '<span class="n">' + counts[f[0]] + '</span></button>').join('');
+
+  let cells = '';
+  // 按真实章号渲染，不按 1..total 顺序——原著存在跳章（旧朝风云 900 章但最大章号 903），
+  // 顺序填充会在网格里留下看不懂的空洞。
+  const nums = Object.keys(b.titles || {}).map(Number).filter(n => n > 0).sort((x, y) => x - y);
+  if (!nums.length) for (let i = 1; i <= b.total; i++) nums.push(i);
+  for (const n of nums) {
+    const st = chapterState(b, n);
+    if (state.filter === 'done' && st !== 'done' && st !== 'synth') continue;
+    if (state.filter === 'problem' && st !== 'failed' && st !== 'cast') continue;
+    if (state.filter === 'pending' && st !== 'pending') continue;
+    cells += '<div class="chap s-' + st + '" data-act="chapter" data-num="' + n + '" title="' + titleOf(b, n) + '"></div>';
+  }
+
+  const problems = Object.entries(b.failed).map(([n, e]) =>
+    '<div class="note err" style="margin-bottom:7px"><b>第 ' + n + ' 章</b> ' + titleOf(b, Number(n)).replace(/^第\d+章\s/, '') +
+    '<br><span style="opacity:.85">' + e + '</span></div>').join('') +
+    Object.entries(b.cast).map(([n, e]) =>
+    '<div class="note" style="margin-bottom:7px"><b>第 ' + n + ' 章</b> ' + titleOf(b, Number(n)).replace(/^第\d+章\s/, '') +
+    '<br><span style="opacity:.85">' + e + '</span></div>').join('');
+
+  // 章节多的书用更小的格子，否则 1614 章要滚好几屏，失去「一眼看全书」的意义
+  const cell = b.total > 800 ? 9 : (b.total > 300 ? 13 : 19);
+
+  return '<div class="page">' +
+    '<div class="page-head"><div><h1>书目</h1><p>章节级状态 · 点击任意章节查看剧本与合成记录</p></div>' +
+    '<div class="spacer"></div>' +
+    '<button class="btn" data-act="open-import">导入书籍</button>' +
+    '<button class="btn btn-primary" data-act="open-modal">新建制作</button></div>' +
+    '<div class="book-switch">' + sw + '</div>' +
+
+    '<div class="book-detail">' +
+      '<div class="panel">' +
+        '<div class="chap-toolbar">' + chips +
+        '<div class="legend"><span><i class="lg" style="background:#1ca46a"></i>完成</span>' +
+        '<span><i class="lg" style="background:#2a5bd7"></i>合成中</span>' +
+        '<span><i class="lg" style="background:#b98cd8"></i>已中断</span>' +
+        '<span><i class="lg" style="background:#dc4d3c"></i>失败</span>' +
+        '<span><i class="lg" style="background:#e08a1e"></i>缺音色</span>' +
+        '<span><i class="lg" style="background:#e9e9ef"></i>未开始</span></div></div>' +
+        '<div class="chap-wrap"><div class="chap-grid" style="grid-template-columns:repeat(auto-fill,minmax(' +
+        cell + 'px,1fr));gap:' + (cell < 12 ? 2 : 3) + 'px">' + cells + '</div></div>' +
+      '</div>' +
+
+      '<div class="side-stack">' +
+        '<div class="panel"><div class="panel-head"><span class="panel-title">' + b.id + '</span>' +
+        '<span class="spacer"></span><span style="font-size:10.5px;color:var(--ink-3)">' + b.genre + '</span></div>' +
+        '<div class="panel-body" style="padding-top:10px">' +
+          kv('总章数', fmtInt(b.total)) + kv('已完成', s.done + ' 章') +
+          kv('合成中', b.synth.length + ' 章') +
+          ((b.interrupted || []).length
+            ? kv('已中断', b.interrupted.length + ' 章（需续跑）') : '') +
+          kv('待处理', s.problem + ' 章') +
+          kv('未开始', fmtInt(s.pending) + ' 章') +
+          '<div class="divider"></div>' +
+          kv('成品 mp3', b.mp3 + ' 个') + kv('音色数量', b.voiceCount + ' 个') +
+          kv('语速', b.tempo ? b.tempo + 'x' : '原速') +
+          kv('平均时长', b.avgDur ? mmss(b.avgDur) + ' / 章' : '—') +
+          '<div class="divider"></div>' +
+          kv('预计剩余', hoursText(s.pending)) +
+          '<div style="display:flex;gap:7px;margin-top:11px">' +
+          '<button class="btn btn-primary" style="flex:1" data-act="open-modal">开始制作</button>' +
+          '<button class="btn" data-act="goto" data-view="voices">音色</button></div>' +
+        '</div></div>' +
+
+        (problems ? '<div class="panel"><div class="panel-head"><span class="panel-title">需要处理</span>' +
+          '<span class="badge err" style="margin-left:auto">' + s.problem + '</span></div>' +
+          '<div class="panel-body" style="padding:11px">' + problems + '</div></div>' : '') +
+      '</div>' +
+    '</div></div>';
+}
+function kv(k, v) {
+  return '<div class="kv"><span class="k">' + k + '</span><span class="v">' + v + '</span></div>';
+}
+
+/* ---------------- 任务 ---------------- */
+function viewJobs() {
+  if (!JOBS.length) {
+    return '<div class="page">' +
+      '<div class="page-head"><div><h1>任务</h1><p>后台独立进程 · 关闭页面不影响运行</p></div>' +
+      '<div class="spacer"></div><button class="btn btn-primary" data-act="open-modal">新建任务</button></div>' +
+      '<div class="panel"><div class="panel-body" style="padding:36px;text-align:center">' +
+      '<div style="font-size:13px;color:var(--ink);font-weight:600">还没有任何任务</div>' +
+      '<div style="font-size:12px;color:var(--ink-3);margin:6px 0 15px">任务在后台独立进程运行，关掉浏览器也不影响进度。</div>' +
+      '<button class="btn btn-primary" data-act="open-modal">新建制作任务</button>' +
+      '</div></div></div>';
+  }
+  const job = JOBS[Math.min(state.job, JOBS.length - 1)];
+  const pct = job.targets ? job.done / job.targets * 100 : 0;
+
+  // 「下一章」按目标书的全书进度算，不看本次任务的 target 范围——
+  // 只补跑过 1 章的任务，job.current 是空的，不能拿它当下一章。
+  const targetBook = BOOKS.find(x => x.id === job.book);
+  let nextNum = (job.current && job.current.num) || null;
+  if (!nextNum && targetBook) {
+    const doneSet = new Set(targetBook.done);
+    for (let n = 1; n <= targetBook.total; n++) {
+      if (!doneSet.has(n)) { nextNum = n; break; }
+    }
+  }
+  const nextTitle = (nextNum && targetBook) ? titleOf(targetBook, nextNum) : '—';
+
+  const list = JOBS.map((j, i) =>
+    '<div class="job-item ' + (i === state.job ? 'on' : '') + '" data-act="pick-job" data-job="' + i + '">' +
+    '<div class="id">' + j.id + '</div>' +
+    '<div class="meta"><i class="dot idle"></i>' + j.book + ' · ' + j.done + '/' + fmtInt(j.targets) + ' 章' +
+    '<span style="margin-left:auto">' + j.started.slice(5, 16) + '</span></div></div>').join('');
+
+  return '<div class="page">' +
+    '<div class="page-head"><div><h1>任务</h1><p>后台独立进程 · 关闭页面不影响运行</p></div>' +
+    '<div class="spacer"></div><button class="btn btn-primary" data-act="open-modal">新建任务</button></div>' +
+
+    '<div class="job-layout">' +
+      '<div class="panel"><div class="panel-head"><span class="panel-title">任务记录</span>' +
+      '<span class="spacer"></span><span style="font-size:10.5px;color:var(--ink-3)">最近 ' + JOBS.length + ' 条</span></div>' +
+      '<div class="job-list">' + list + '</div></div>' +
+
+      '<div class="job-detail">' +
+        '<div class="panel"><div class="panel-body">' +
+          '<div class="jd-head"><h2>《' + job.book + '》</h2>' +
+          (job.alive
+            ? '<span class="badge busy"><i class="dot busy"></i>运行中</span>'
+            : '<span class="badge ' + (job.status === 'finished' ? 'ok' : 'mute') + '"><i class="dot ' +
+              (job.status === 'finished' ? 'live' : 'idle') + '"></i>' +
+              (job.status === 'finished' ? '已完成' : '已结束') + '</span>') +
+          '<span style="font-family:Consolas,monospace;font-size:11.5px;color:var(--ink-3)">' + job.id + '</span>' +
+          '<span style="flex:1"></span>' +
+          '<button class="btn btn-sm" data-act="copy-id" data-id="' + job.id + '">复制 ID</button>' +
+          '<button class="btn btn-sm btn-danger" data-act="stop-job" data-id="' + job.id + '">终止</button></div>' +
+
+          '<div class="jd-grid" style="margin-top:14px">' +
+            jdCell('完成进度', job.done + ' / ' + fmtInt(job.targets)) +
+            jdCell('耗时', durationText(job)) +
+            jdCell('运行模式', job.mode === 'full' ? '完整流水线' : (job.mode || '—')) +
+            jdCell('语速', (job.tempo || 1) + 'x') +
+          '</div>' +
+
+          '<div style="margin-top:14px"><div class="bar" style="height:7px">' +
+          '<i class="seg-done" style="width:' + Math.max(pct, 0.3).toFixed(3) + '%"></i></div>' +
+          '<div style="display:flex;justify-content:space-between;margin-top:6px;font-size:11px;color:var(--ink-3)">' +
+          '<span>' + (job.started || '—') + '</span><span>' + (job.finished || (job.alive ? '进行中' : '—')) + '</span></div></div>' +
+
+          '<div class="steps" style="margin-top:16px">' +
+            step('done', '1', '解析分章') + step('done', '2', '人物确认') + step('done', '3', '音色分配') +
+            step('done', '4', '剧本标注') + step('done', '5', '合成') + step('done', '6', '后期') +
+            step('now', '7', '出片') +
+          '</div>' +
+        '</div></div>' +
+
+        '<div class="panel"><div class="panel-head"><span class="panel-title">运行日志</span>' +
+        '<span class="spacer"></span><span style="font-size:10.5px;color:var(--ink-3)">' + (job.log || '—') + '</span></div>' +
+        '<div class="panel-body" style="padding:11px"><div class="term" id="logBox">' + termInner() + '</div></div></div>' +
+
+        '<div class="panel"><div class="panel-head"><span class="panel-title">下一章</span>' +
+        '<span class="spacer"></span><span class="badge mute">未开始</span></div>' +
+        '<div class="panel-body">' +
+          '<div style="display:flex;align-items:center;gap:10px">' +
+          '<div style="width:34px;height:34px;border-radius:9px;background:var(--surface-3);display:grid;place-items:center;font-size:11px;font-weight:600;color:var(--ink-3)">' +
+          (nextNum ? String(nextNum).padStart(2, '0') : '—') + '</div>' +
+          '<div><div style="font-weight:600;font-size:13px">' + nextTitle + '</div>' +
+          '<div style="font-size:11px;color:var(--ink-3)">预计 13 分钟 · 约 70 段 · 尚未开始</div></div>' +
+          '<span style="flex:1"></span>' +
+          '<button class="btn btn-primary" data-act="resume-job" data-book="' + job.book +
+          '" data-num="' + (nextNum || '') + '">从此章续跑</button></div>' +
+        '</div></div>' +
+      '</div>' +
+    '</div></div>';
+}
+function jdCell(k, v) {
+  return '<div class="jd-cell"><div class="k">' + k + '</div><div class="v">' + v + '</div></div>';
+}
+function step(cls, n, label) {
+  return '<div class="step ' + cls + '"><div class="dotc">' + n + '</div><div class="lbl">' + label + '</div></div>';
+}
+function termInner() {
+  const L = [
+    ['10:07:09', 'info', 'run_book 启动 job=旧朝风云_20261204_100708 book=旧朝风云'],
+    ['10:07:11', '', '载入 chapters.json → 1614 章（跳过 1 项前置）'],
+    ['10:07:14', 'ok', '音色校验通过：14 角色命中，0 缺失'],
+    ['10:07:18', '', 'ch001 标注 llm 模式 → 68 段'],
+    ['10:08:02', 'ok', 'ch001 标注完成 44s  角色归因 100%'],
+    ['10:08:05', '', 'ch001 合成 68 段开始 (tempo 1.0)'],
+    ['10:22:47', 'ok', 'ch001 合成完成 14m42s → chapter001.wav'],
+    ['10:23:19', '', 'ch001 后期 -16 LUFS 标准化 + 限幅'],
+    ['10:24:11', 'ok', 'ch001 出片 → outputs/final/旧朝风云/chapter001.mp3  3.8MB'],
+    ['10:24:14', 'warn', 'ch002 标注待重试：LLM 请求超时，退避 3s'],
+    ['10:25:38', 'ok', '任务结束 1/1614 章 用时 18m32s']
+  ];
+  return L.map(r =>
+    '<div><span class="t">[' + r[0] + ']</span> ' +
+    (r[1] ? '<span class="' + r[1] + '">' + r[2] + '</span>' : '<span class="hl">' + r[2] + '</span>') +
+    '</div>').join('');
+}
+
+function renderLogLine(line) {
+  const esc = String(line).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const m = esc.match(/^\[(\d{2}:\d{2}:\d{2})\]\s?([\s\S]*)$/);
+  const body = m ? m[2] : esc;
+  let cls = 'hl';
+  if (/error|错误|失败|异常|fatal/i.test(body)) cls = 'err';
+  else if (/warn|警告|跳过|重试|退避/i.test(body)) cls = 'warn';
+  else if (/完成|done|出片|任务结束/i.test(body)) cls = 'ok';
+  return '<div>' + (m ? '<span class="t">[' + m[1] + ']</span> ' : '') +
+    '<span class="' + cls + '">' + body + '</span></div>';
+}
+
+async function loadLog(jobId) {
+  const box = $('logBox');
+  if (!box || !jobId) return;
+  try {
+    const r = await fetch('/api/log?job=' + encodeURIComponent(jobId), {cache: 'no-store'});
+    const d = await r.json();
+    if (d && d.ok && d.lines && d.lines.length) {
+      box.innerHTML = d.lines.map(renderLogLine).join('');
+      box.scrollTop = box.scrollHeight;  // 日志看尾部，第一条和最后一条都在视区外
+    }
+  } catch (e) { /* 保留兜底内容 */ }
+}
+
+/* ---------------- 音色 ---------------- */
+function viewVoices() {
+  const totalVoices = TOTAL_VOICES || VOICES.length;
+  const male = VOICES.filter(v => v.gender === 'male').length;
+  const female = VOICES.filter(v => v.gender === 'female').length;
+  const cards = VOICES.map(v => {
+    const isM = v.gender === 'male';
+    const a = (v.f0[0] - RANGE.min) / (RANGE.max - RANGE.min) * 100;
+    const w = (v.f0[1] - v.f0[0]) / (RANGE.max - RANGE.min) * 100;
+    return '<div class="voice">' +
+      '<div class="voice-top"><div class="avatar ' + (isM ? 'av-m' : 'av-f') + '">' + v.role[0] + '</div>' +
+      '<div><div class="voice-name">' + v.role + '</div>' +
+      '<div class="voice-tag">' + (isM ? '男声' : '女声') + ' · ' + v.age + ' 岁 · F0 ' + v.f0[0] + '–' + v.f0[1] + ' Hz</div></div>' +
+      (v.lead ? '<span class="badge mute" style="margin-left:auto">主述</span>' : '') + '</div>' +
+      '<div class="instruct">' + v.instruct + '</div>' +
+      '<div class="f0"><div class="rail"></div><div class="span" style="left:' + a.toFixed(1) + '%;width:' + w.toFixed(1) + '%"></div></div>' +
+      '<div class="voice-foot"><button class="play-btn" data-act="play-voice" data-role="' + v.role + '">' +
+      '<svg viewBox="0 0 10 10"><path d="M2 1l6 4-6 4z"/></svg></button>' +
+      '<span style="font-size:11px;color:var(--ink-3)">试听样本</span>' +
+      '</div></div>';
+  }).join('');
+
+  return '<div class="page">' +
+    '<div class="page-head"><div><h1>音色库</h1><p>VoiceDesign 生成 · 覆盖 60–330 Hz · 按出场权重排序</p></div>' +
+    '<div class="spacer"></div></div>' +
+    '<div class="metrics" style="grid-template-columns:repeat(4,1fr)">' +
+      metric('音色总数', String(totalVoices), 'cast.json 全局') +
+      metric('本页载入', String(VOICES.length), '按出场权重排序') +
+      metric('男声', String(male), '载入样本中') +
+      metric('女声', String(female), '载入样本中') +
+    '</div>' +
+    '<div class="section-title">主要角色<span class="spacer"></span>' +
+    '<span style="font-weight:400;color:var(--ink-3);font-size:11px">前 ' + VOICES.length + ' 个</span></div>' +
+    '<div class="voice-grid">' + cards + '</div>' +
+    '<div class="note info" style="margin-top:12px">F0 为实测基频区间。年轻男声易系统性上漂至女声区，描述必须给具体身份锚点而非形容词。</div>' +
+  '</div>';
+}
+
+/* ---------------- 成品 ---------------- */
+function viewOutputs() {
+  if (!BOOKS.length) {
+    return '<div class="page">' +
+      '<div class="page-head"><div><h1>成品库</h1>' +
+      '<p>响度标准化 -16 LUFS · 点任意一行试听</p></div></div>' +
+      emptyBooks('还没有成品。跑完至少一章后，mp3 会出现在 outputs\\final\\&lt;书名&gt;\\ 并在下面列出。') +
+      '</div>';
+  }
+  const b = BOOKS.find(x => x.id === state.book) || BOOKS[0];
+  const files = (b.files || []).slice();
+  const durs = b.durations || {};
+
+  // 服务端没给文件列表时（浏览器直接打开本地文件），退回内置快照，保证界面不空
+  const fallback = [
+    [2, 451, 3666189], [3, 447, 3822549], [4, 442, 3769173], [6, 433, 3728349],
+    [8, 432, 3618693], [9, 502, 4371573], [10, 446, 3689301], [11, 456, 3827853],
+    [12, 465, 3902421], [13, 453, 3849029], [14, 461, 3891669], [15, 492, 4237005],
+    [16, 461, 3938661], [17, 460, 3809973], [18, 461, 3902013], [19, 453, 3862701]
+  ];
+
+  const rows = files.length
+    ? files.map(f => ({num: f.num, name: f.name, size: f.size, dur: (f.num && durs[f.num]) || null}))
+    : fallback.map(r => ({
+        num: r[0], name: 'chapter' + String(r[0]).padStart(3, '0') + '.mp3',
+        size: r[2], dur: r[1]
+      }));
+
+  const totalDur = rows.reduce((a, r) => a + (r.dur || 0), 0);
+
+  const trs = rows.map(r => {
+    const label = r.num ? String(r.num).padStart(3, '0') : '—';
+    const title = r.num ? titleOf(b, r.num) : r.name;
+    return '<tr data-act="play-file" data-name="' + r.name + '">' +
+      '<td class="cn">' + label + '</td>' +
+      '<td class="title">' + title + '</td>' +
+      '<td class="r">' + (r.dur ? mmss(r.dur) : '—') + '</td>' +
+      '<td class="r">' + fmtSize(r.size) + '</td>' +
+      '<td><span class="badge ok">-16 LUFS</span></td>' +
+      '<td class="r"><button class="play-btn" data-act="play-file" data-name="' + r.name + '">' +
+      '<svg viewBox="0 0 10 10"><path d="M2 1l6 4-6 4z"/></svg></button></td></tr>';
+  }).join('');
+
+  return '<div class="page" style="padding-bottom:56px">' +
+    '<div class="page-head"><div><h1>成品库</h1><p>响度标准化 -16 LUFS · 点任意一行试听</p></div>' +
+    '<div class="spacer"></div><button class="btn btn-primary" data-act="export-zip">打包下载</button></div>' +
+    '<div class="metrics" style="grid-template-columns:repeat(4,1fr)">' +
+      metric('成品文件', String(rows.length), '《' + b.id + '》') +
+      metric('总时长', totalDur ? durSum(totalDur) : '—', '已出片章节合计') +
+      metric('平均每章', totalDur && rows.length ? mmss(totalDur / rows.length) : '—', '按成品统计') +
+      metric('响度标准', '-16 LUFS', '全片一致') +
+    '</div>' +
+    '<div class="panel"><div class="panel-head"><span class="panel-title">《' + b.id + '》</span>' +
+    '<span class="spacer"></span><span style="font-size:10.5px;color:var(--ink-3)">outputs/final/' + b.id + '</span></div>' +
+    '<table class="table"><thead><tr><th style="width:64px">章节</th><th>标题</th>' +
+    '<th class="r" style="width:74px">时长</th><th class="r" style="width:74px">大小</th>' +
+    '<th style="width:104px">响度</th><th class="r" style="width:56px"></th></tr></thead>' +
+    '<tbody>' + trs + '</tbody></table></div></div>';
+}
+
+/* ---------------- 设置 ---------------- */
+function escAttr(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+function roRow(k, v) {
+  return '<div class="ro-row"><span class="k">' + k + '</span><span class="v">' + v + '</span></div>';
+}
+function sysItem(k, v, cls) {
+  return '<div class="sys-item"><div class="k">' + k + '</div>' +
+    '<div class="v' + (cls ? ' ' + cls : '') + '">' + escAttr(v) + '</div></div>';
+}
+function readLlmForm() {
+  const g = (id) => (document.getElementById(id) || {}).value || '';
+  return {
+    base_url: g('sBaseUrl').trim(),
+    model: g('sModel').trim(),
+    api_key: g('sApiKey').trim(),
+    batch: g('sBatch'),
+    delay: g('sDelay')
+  };
+}
+function testResultHtml() {
+  if (!LLM_TEST) return '';
+  if (LLM_TEST.pending) {
+    return '<div class="test-result"><div class="r1"><i class="dot busy"></i>正在请求模型…</div></div>';
+  }
+  if (LLM_TEST.ok) {
+    return '<div class="test-result ok"><div class="r1">连接正常 · ' + LLM_TEST.ms + ' ms</div>' +
+      '<div style="margin-top:3px">模型 ' + escAttr(LLM_TEST.model || '') +
+      ' 返回「' + escAttr(LLM_TEST.reply || '(空)') + '」</div></div>';
+  }
+  return '<div class="test-result err"><div class="r1">' + escAttr(LLM_TEST.error || '失败') +
+    ' · ' + (LLM_TEST.ms || 0) + ' ms</div>' +
+    (LLM_TEST.detail ? '<div class="r2">' + escAttr(LLM_TEST.detail) + '</div>' : '') + '</div>';
+}
+
+function modelSummaryBadge() {
+  if (!MODELS) return '';
+  const ready = MODELS.filter(m => m.ready).length;
+  return ready === MODELS.length
+    ? '<span class="badge ok" id="modelBadge">全部就绪</span>'
+    : '<span class="badge warn" id="modelBadge">' + ready + ' / ' + MODELS.length + ' 就绪</span>';
+}
+
+function modelRow(m) {
+  const short = m.name.replace('Qwen3-TTS-12Hz-1.7B-', '');
+  const badge = m.ready ? '<span class="badge ok">就绪</span>'
+    : (m.downloading ? '<span class="badge busy">下载中</span>'
+      : '<span class="badge warn">缺失</span>');
+  const color = m.ready ? '#1ca46a' : (m.downloading ? '#2a5bd7' : '#d5d5de');
+  const btn = m.ready ? ''
+    : '<button class="btn btn-sm btn-primary" data-act="dl-model" data-name="' +
+      escAttr(m.name) + '"' +
+      (m.downloading ? ' disabled style="opacity:.45;cursor:default"' : '') + '>下载</button>';
+  const tailText = m.error ? m.error
+    : (m.downloading && m.current_file ? '正在写入 ' + m.current_file : '');
+  const tail = tailText
+    ? '<div style="font-size:10px;color:' + (m.error ? 'var(--err)' : 'var(--ink-3)') + ';' +
+      'font-family:Consolas,monospace;margin-top:5px;white-space:nowrap;overflow:hidden;' +
+      'text-overflow:ellipsis">' + escAttr(tailText) + '</div>'
+    : '';
+  return '<div style="padding:11px 0;border-bottom:1px solid #f0f0f3">' +
+    '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">' +
+    '<span style="font-size:12.5px;font-weight:600">' + short + '</span>' + badge +
+    '<span style="font-size:10.5px;color:var(--ink-3)">' + escAttr(m.role) + '</span>' +
+    '<span style="flex:1"></span>' +
+    '<span style="font-size:10.5px;color:var(--ink-3);font-variant-numeric:tabular-nums">' +
+    fmtSize(m.bytes) + ' / ' + fmtSize(m.expect_bytes) + '</span>' + btn + '</div>' +
+    '<div class="bar" style="margin-top:7px"><i style="width:' + m.percent +
+    '%;background:' + color + '"></i></div>' + tail + '</div>';
+}
+
+/* ---------------- 选角 ---------------- */
+let CAST = null;         // /api/cast 的快照
+let CAST_SEL = null;     // 当前选中的人物
+let CAST_FILTER = 'all'; // all / spoke / missing / unconfirmed
+let CAST_Q = '';
+let CAST_BUILD = null;   // /api/cast/build 的状态
+let CAST_LOADING = false;
+let _castTimer = null;
+
+async function loadCast(book) {
+  const b = book || state.book;
+  CAST_LOADING = true;
+  try {
+    const r = await fetch('/api/cast?book=' + encodeURIComponent(b), {cache: 'no-store'});
+    CAST = r.ok ? await r.json() : null;
+  } catch (e) { CAST = null; }
+  CAST_LOADING = false;
+  if (CAST) {
+    const names = (CAST.characters || []).map(c => c.name);
+    if (names.indexOf(CAST_SEL) < 0) {
+      const first = (CAST.characters || []).find(c => c.lines > 0) ||
+                    (CAST.characters || [])[0];
+      CAST_SEL = first ? first.name : null;
+    }
+  }
+  await loadCastBuild();
+  const badge = $('navCast');
+  if (badge) badge.textContent = CAST ? CAST.stats.missing : '—';
+}
+
+async function loadCastBuild() {
+  try {
+    const r = await fetch('/api/cast/build', {cache: 'no-store'});
+    CAST_BUILD = r.ok ? ((await r.json()).status || null) : null;
+  } catch (e) { CAST_BUILD = null; }
+  clearTimeout(_castTimer);
+  if (CAST_BUILD && CAST_BUILD.running) {
+    // 生成要几分钟，只重绘日志块，不能整页 render——那会清掉正在输入的表单
+    _castTimer = setTimeout(async () => {
+      const was = CAST_BUILD && CAST_BUILD.running;
+      await loadCastBuild();
+      if (was && CAST_BUILD && !CAST_BUILD.running) {
+        await loadCast();
+        if (state.view === 'cast') render();
+      } else {
+        paintCastBuild();
+      }
+    }, 3000);
+  }
+}
+
+function castBuildBox() {
+  const b = CAST_BUILD;
+  if (!b || (!b.running && !b.lines.length)) return '';
+  const pct = b.total_roles ? Math.round(b.done_roles / b.total_roles * 100) : 0;
+  const head = b.running
+    ? '<span class="badge busy"><i class="dot live"></i>生成中</span>' +
+      '<span style="font-size:11px;color:var(--ink-3)">' + b.done_roles + ' / ' +
+      b.total_roles + ' 个角色 · 每角色 ' + b.takes + ' take</span>'
+    : '<span class="badge ' + (b.exit === 0 ? 'ok' : 'err') + '">' +
+      (b.exit === 0 ? '已完成' : '已结束（退出码 ' + b.exit + '）') + '</span>';
+  return '<div class="panel" style="margin-bottom:14px"><div class="panel-head">' +
+    '<span class="panel-title">音色生成</span>' + head + '<span class="spacer"></span>' +
+    '<span style="font-size:10.5px;color:var(--ink-3)">' + escAttr(b.started || '') + '</span></div>' +
+    '<div class="panel-body" style="padding:11px">' +
+    '<div class="bar" style="height:6px"><i class="seg-done" style="width:' + pct + '%"></i></div>' +
+    '<div class="term" style="margin-top:9px;max-height:190px;overflow:auto">' +
+    b.lines.map(renderLogLine).join('') + '</div></div></div>';
+}
+
+function paintCastBuild() {
+  const box = $('castBuildBox');
+  if (box) box.innerHTML = castBuildBox();
+}
+
+function castRows() {
+  if (!CAST) return [];
+  let rows = CAST.characters || [];
+  if (CAST_FILTER === 'spoke') rows = rows.filter(c => c.lines > 0);
+  if (CAST_FILTER === 'missing') rows = rows.filter(c => c.lines > 0 && !c.has_wav);
+  if (CAST_FILTER === 'unconfirmed') rows = rows.filter(c => !c.confirmed);
+  const q = CAST_Q.trim();
+  if (q) rows = rows.filter(c => c.name.indexOf(q) > -1);
+  return rows;
+}
+
+function castVoiceBadge(c) {
+  if (c.has_wav) {
+    const f0 = c.f0 ? ' ' + Math.round(c.f0) + 'Hz' : '';
+    const bad = c.f0_ok === false;
+    return '<span class="badge ' + (bad ? 'warn' : 'ok') + '">' +
+           (bad ? '偏离区间' : '已有音色') + f0 + '</span>';
+  }
+  if (c.in_cast) return '<span class="badge warn">待生成</span>';
+  if (c.lines > 0) return '<span class="badge err">缺设计</span>';
+  return '<span class="badge mute">无台词</span>';
+}
+
+function castDetail() {
+  const c = (CAST.characters || []).find(x => x.name === CAST_SEL);
+  if (!c) {
+    return '<div class="panel"><div class="panel-body">' +
+      '<div class="note">在左侧选一个人物。</div></div></div>';
+  }
+  const v = (CAST.voices || []).find(x => x.role === c.name) || {};
+  const lo = (v.target_f0 || [])[0] || '';
+  const hi = (v.target_f0 || [])[1] || '';
+  const gender = c.gender || v.gender || '';
+  const age = c.age || v.age || '';
+  const kind = c.kind || '';
+  const sel = (val, cur) => '<option value="' + val + '"' + (val === cur ? ' selected' : '') + '>' + val + '</option>';
+
+  const charForm =
+    '<div class="section-title" style="margin-top:0">人物确认</div>' +
+    '<div class="form-grid">' +
+      '<label class="field"><span style="display:block;font-size:11.5px;font-weight:600;color:var(--ink-2);margin-bottom:6px">性别</span>' +
+      '<select class="select" id="cGender">' + sel('', gender) + sel('male', gender) + sel('female', gender) + '</select></label>' +
+      '<label class="field"><span style="display:block;font-size:11.5px;font-weight:600;color:var(--ink-2);margin-bottom:6px">年龄</span>' +
+      '<input class="input" id="cAge" type="number" min="5" max="90" value="' + escAttr(age) + '"></label>' +
+      '<label class="field"><span style="display:block;font-size:11.5px;font-weight:600;color:var(--ink-2);margin-bottom:6px">身份</span>' +
+      '<select class="select" id="cKind">' + sel('', kind) + sel('主要', kind) + sel('次要', kind) + sel('群演', kind) + '</select></label>' +
+      '<label class="field"><span style="display:block;font-size:11.5px;font-weight:600;color:var(--ink-2);margin-bottom:6px">备注</span>' +
+      '<input class="input" id="cNote" value="' + escAttr(c.note || '') + '" placeholder="如：市井中年男声"></label>' +
+    '</div>' +
+    '<div class="form-actions"><button class="btn" data-act="cast-save-char">保存人物</button>' +
+    '<span class="spacer"></span>' +
+    (c.confirmed ? '<span class="badge ok">已确认</span>' : '<span class="badge mute">未确认</span>') +
+    '</div>';
+
+  let voiceForm;
+  if (c.lines === 0 && !c.in_cast) {
+    voiceForm = '<div class="section-title">音色设计</div>' +
+      '<div class="note">这个角色在已标注剧本里没有台词，不需要音色。</div>';
+  } else {
+    voiceForm =
+      '<div class="section-title">音色设计</div>' +
+      '<label class="field" style="margin-bottom:10px"><span style="display:block;font-size:11.5px;font-weight:600;color:var(--ink-2);margin-bottom:6px">音色描述（instruct）</span>' +
+      '<textarea class="input" id="vInstruct" rows="3" placeholder="例：四十岁男性旁白，音色沉稳中性，语速平缓，语调自然不过度起伏。">' +
+      escAttr(v.instruct || '') + '</textarea></label>' +
+      '<label class="field" style="margin-bottom:10px"><span style="display:block;font-size:11.5px;font-weight:600;color:var(--ink-2);margin-bottom:6px">试音台词（sample）</span>' +
+      '<input class="input" id="vSample" value="' + escAttr(v.sample || '') + '" placeholder="一句能体现语气的话"></label>' +
+      '<div class="form-grid">' +
+        '<label class="field"><span style="display:block;font-size:11.5px;font-weight:600;color:var(--ink-2);margin-bottom:6px">基频下限 Hz</span>' +
+        '<input class="input" id="vLo" type="number" min="60" max="400" value="' + escAttr(lo) + '"></label>' +
+        '<label class="field"><span style="display:block;font-size:11.5px;font-weight:600;color:var(--ink-2);margin-bottom:6px">基频上限 Hz</span>' +
+        '<input class="input" id="vHi" type="number" min="60" max="400" value="' + escAttr(hi) + '"></label>' +
+      '</div>' +
+      '<div class="form-actions">' +
+        '<button class="btn" data-act="cast-save-voice">保存设计</button>' +
+        '<button class="btn btn-ghost" data-act="cast-fill">按性别年龄填描述</button>' +
+        '<span class="spacer"></span>' +
+        '<button class="btn btn-primary" data-act="cast-build">生成音色</button>' +
+      '</div>' +
+      (c.has_wav
+        ? '<div class="form-actions" style="margin-top:0">' +
+          '<button class="btn btn-sm" data-act="cast-play">试听当前音色</button>' +
+          '<span style="font-size:11px;color:var(--ink-3)">' + escAttr(c.wav_mtime || '') +
+          ' · ' + Math.round((c.wav_size || 0) / 1024) + ' KB</span></div>'
+        : '') +
+      '<div class="note" style="margin-top:10px">同一段描述每次生成基频会漂移（实测 186Hz 与 245Hz 都出现过），' +
+      '所以每个角色会生成多个 take，按实测基频挑最接近区间中值的一个。生成会占用 GPU，约 1–2 分钟/角色。</div>';
+  }
+
+  return '<div class="panel"><div class="panel-head">' +
+    '<span class="panel-title">' + escAttr(c.name) + '</span>' + castVoiceBadge(c) +
+    '<span class="spacer"></span>' +
+    '<span style="font-size:11px;color:var(--ink-3)">台词 ' + c.lines + ' 段 · 提及 ' +
+    fmtInt(c.mention) + ' 次</span></div>' +
+    '<div class="panel-body">' + charForm + voiceForm + '</div></div>';
+}
+
+function viewCast() {
+  if (!CAST) {
+    return '<div class="page"><div class="page-head"><div><h1>选角</h1>' +
+      '<p>确认人物设定，为缺少音色的角色生成音色</p></div></div>' +
+      '<div class="panel"><div class="panel-body"><div class="note' +
+      (CAST_LOADING ? ' info' : ' err') + '">' +
+      (CAST_LOADING ? '正在读取选角数据…'
+        : '读不到选角数据。请确认 Web 服务在运行（双击 启动Web控制台.bat）。') +
+      '</div></div></div></div>';
+  }
+  const s = CAST.stats;
+  const chars = CAST.characters || [];
+  const needWav = chars.filter(c => c.lines > 0 && c.in_cast && !c.has_wav);
+  const needDesign = chars.filter(c => c.lines > 0 && !c.in_cast);
+
+  const sw = BOOKS.map(b => '<button' + (b.id === CAST.book ? ' class="on"' : '') +
+    ' data-act="cast-book" data-book="' + escAttr(b.id) + '">《' + escAttr(b.id) + '》</button>').join('');
+
+  const chips = [['all', '全部'], ['spoke', '有台词'], ['missing', '缺音色'],
+                 ['unconfirmed', '未确认']]
+    .map(f => '<button class="chip' + (CAST_FILTER === f[0] ? ' on' : '') +
+      '" data-act="cast-filter" data-k="' + f[0] + '">' + f[1] + '</button>').join('');
+
+  const rows = castRows();
+  const trs = rows.length ? rows.map(c =>
+    '<tr data-act="cast-pick" data-name="' + escAttr(c.name) + '"' +
+    (c.name === CAST_SEL ? ' style="background:var(--surface-2)"' : '') + '>' +
+    '<td class="title">' + escAttr(c.name) + '</td>' +
+    '<td class="r" style="width:70px">' + (c.lines ? c.lines : '—') + '</td>' +
+    '<td style="width:118px">' + castVoiceBadge(c) + '</td>' +
+    '<td style="width:66px">' + (c.confirmed
+      ? '<span class="badge ok">已确认</span>' : '<span class="badge mute">待确认</span>') +
+    '</td></tr>').join('')
+    : '<tr><td colspan="4" style="color:var(--ink-3);padding:18px 15px">没有符合筛选的人物</td></tr>';
+
+  return '<div class="page">' +
+    '<div class="page-head"><div><h1>选角</h1>' +
+    '<p>确认人物设定，为缺少音色的角色生成音色。人数来自解析统计，台词数来自已标注剧本</p></div>' +
+    '<div class="spacer"></div>' +
+    '<button class="btn" data-act="cast-refresh">刷新</button></div>' +
+    '<div class="book-switch">' + sw + '</div>' +
+    '<div class="metrics">' +
+      metric('候选人物', fmtInt(s.total), '解析出的人物', '') +
+      metric('有台词', fmtInt(s.spoke), '剧本里真实出场', '') +
+      metric('已有音色', fmtInt(s.with_voice), 'outputs/cast', '') +
+      metric('缺音色', fmtInt(s.missing), s.missing ? '有台词但没音色' : '无缺口',
+             s.missing ? 'warn' : '') +
+    '</div>' +
+    '<div id="castBuildBox">' + castBuildBox() + '</div>' +
+    (needWav.length
+      ? '<div class="note info" style="margin-bottom:12px;display:flex;align-items:center;gap:10px">' +
+        '<span style="flex:1">' + needWav.length + ' 个角色已有音色设计但还没生成：' +
+        escAttr(needWav.slice(0, 8).map(c => c.name).join('、')) +
+        (needWav.length > 8 ? ' 等' : '') + '</span>' +
+        '<button class="btn btn-sm btn-primary" data-act="cast-build-missing">全部生成</button></div>'
+      : '') +
+    (needDesign.length
+      ? '<div class="note" style="margin-bottom:12px">' + needDesign.length +
+        ' 个角色有台词但还没有音色设计，需要先填描述：' +
+        escAttr(needDesign.slice(0, 8).map(c => c.name).join('、')) +
+        (needDesign.length > 8 ? ' 等' : '') + '。在下方选中后填写。</div>'
+      : '') +
+    '<div class="two-col">' +
+      '<div class="panel"><div class="chap-toolbar">' + chips +
+        '<span class="spacer" style="flex:1"></span>' +
+        '<input class="input" id="castQ" value="' + escAttr(CAST_Q) + '" placeholder="搜索人物" ' +
+        'style="width:150px;height:28px">' +
+      '</div>' +
+      '<div style="max-height:calc(100vh - 380px);overflow:auto">' +
+      '<table class="table"><thead><tr><th>人物</th><th class="r" style="width:70px">台词</th>' +
+      '<th style="width:118px">音色</th><th style="width:66px">确认</th></tr></thead>' +
+      '<tbody>' + trs + '</tbody></table></div></div>' +
+      castDetail() +
+    '</div></div>';
+}
+
+function viewSettings() {
+  if (!SETTINGS) {
+    return '<div class="page settings-wrap">' +
+      '<div class="page-head"><div><h1>设置</h1><p>LLM 服务、输出参数与运行环境</p></div></div>' +
+      '<div class="note info">设置项需要连接本地服务。请通过「启动Web控制台.bat」打开本页面，' +
+      '直接双击 index.html 只能看到演示数据。</div></div>';
+  }
+
+  const llm = SETTINGS.llm;
+  const sysInfo = SETTINGS.system;
+  const post = SETTINGS.post;
+  const draft = LLM_DRAFT || {};
+  const alertsHist = (ALERTS && ALERTS.history) || [];
+  const alertsDir = (ALERTS && ALERTS.dir) || 'logs/alerts';
+  const val = (k, fallback) => escAttr(draft[k] != null ? draft[k] : fallback);
+
+  const keyBadge = llm.has_key
+    ? '<span class="badge ok">已配置</span>'
+    : '<span class="badge err">未配置</span>';
+  const srcText = llm.key_source === 'env'
+    ? '环境变量 LLM_API_KEY'
+    : (llm.key_storage || '未找到');
+  const gpu = sysInfo.gpu;
+  const gpuPct = gpu ? Math.round(gpu.used_mb / gpu.total_mb * 100) : 0;
+  const diskUsedPct = Math.round((1 - sysInfo.disk_free_gb / sysInfo.disk_total_gb) * 100);
+
+  return '<div class="page settings-wrap">' +
+    '<div class="page-head"><div><h1>设置</h1>' +
+    '<p>LLM 服务、输出参数与运行环境</p></div></div>' +
+
+    /* ---- LLM ---- */
+    '<div class="panel" style="margin-bottom:12px">' +
+      '<div class="panel-head"><span class="panel-title">LLM 剧本标注</span>' + keyBadge +
+      '<span class="spacer"></span>' +
+      '<span style="font-size:10.5px;color:var(--ink-3)">' + escAttr(llm.cfg_path) + '</span></div>' +
+      '<div class="panel-body">' +
+        (llm.env_override
+          ? '<div class="note info" style="margin-bottom:13px">检测到环境变量 <b>LLM_API_KEY</b>，' +
+            '它的优先级高于这里保存的值。要让页面上的 Key 生效，需先删掉该环境变量并重启服务。</div>'
+          : '') +
+        '<div class="form-grid">' +
+          '<label class="field full"><span>Base URL</span>' +
+          '<input class="input" id="sBaseUrl" placeholder="https://your-gateway/v1" value="' +
+          val('base_url', llm.base_url) + '" /></label>' +
+          '<label class="field"><span>模型</span>' +
+          '<input class="input" id="sModel" placeholder="agnes-3.0-flash" value="' +
+          val('model', llm.model) + '" /></label>' +
+          '<label class="field"><span>批次大小</span>' +
+          '<input class="input" id="sBatch" type="number" min="1" max="40" value="' +
+          val('batch', llm.batch) + '" /></label>' +
+          '<label class="field full"><span>API Key</span>' +
+          '<input class="input" id="sApiKey" type="password" autocomplete="off" placeholder="' +
+          (llm.has_key ? '已配置（' + escAttr(llm.key_hint) + '），留空则保持不变'
+                       : '尚未配置，粘贴 API Key') + '" /></label>' +
+          '<label class="field"><span>批次间隔（秒）</span>' +
+          '<input class="input" id="sDelay" type="number" step="0.5" min="0" max="30" value="' +
+          val('delay', llm.delay) + '" /></label>' +
+          '<div class="field"><span style="font-size:11.5px;font-weight:600;color:var(--ink-2);' +
+          'display:block;margin-bottom:6px">当前 Key 来源</span>' +
+          '<div style="height:32px;display:flex;align-items:center;font-size:12px;color:var(--ink-2)">' +
+          srcText + '</div></div>' +
+        '</div>' +
+        (llm.batching_note
+          ? '<div style="font-size:10.5px;color:var(--ink-3);margin-top:9px">' +
+            escAttr(llm.batching_note) + '</div>' : '') +
+        '<div class="form-actions">' +
+          '<button class="btn" data-act="test-llm">测试连接</button>' +
+          '<button class="btn btn-primary" data-act="save-llm">保存</button>' +
+          '<span class="spacer"></span>' +
+          (llm.key_source && llm.key_source.indexOf('file') === 0
+            ? '<button class="btn btn-sm btn-ghost" data-act="clear-key">清除已保存的 Key</button>' : '') +
+        '</div>' +
+        testResultHtml() +
+      '</div>' +
+    '</div>' +
+
+    /* ---- 模型权重 ---- */
+    '<div class="panel" style="margin-bottom:12px">' +
+      '<div class="panel-head"><span class="panel-title">模型权重</span>' +
+      modelSummaryBadge() + '<span class="spacer"></span>' +
+      '<span style="font-size:10.5px;color:var(--ink-3)">来源 ' +
+      escAttr(MODEL_ENDPOINT || 'ModelScope') + '</span>' +
+      '<button class="btn btn-sm btn-ghost" data-act="reload-models">刷新</button></div>' +
+      '<div class="panel-body" id="modelList" style="padding:2px 15px 12px">' +
+      (MODELS
+        ? MODELS.map(modelRow).join('')
+        : '<div style="font-size:12px;color:var(--ink-3);padding:12px 0">正在检测…</div>') +
+      '</div>' +
+    '</div>' +
+
+    /* ---- 后期 ---- */
+    '<div class="panel" style="margin-bottom:12px">' +
+      '<div class="panel-head"><span class="panel-title">后期与输出</span>' +
+      '<span class="spacer"></span><span class="badge mute">内核常量</span></div>' +
+      '<div class="panel-body">' +
+        '<div class="ro-list">' +
+          roRow('目标响度', post.target_i + ' LUFS') +
+          roRow('真峰值上限', post.target_tp + ' dBTP') +
+          roRow('响度范围 LRA', post.target_lra) +
+        '</div>' +
+        '<div class="note" style="margin-top:13px">这三项目前写死在 ' +
+        '<code style="font-family:Consolas,monospace">tools/postprocess_audio.py</code>。' +
+        '这里只做展示——做成可编辑而不改内核，会出现「界面显示 -14、实际仍按 -16 出片」的假配置。</div>' +
+      '</div>' +
+    '</div>' +
+
+    /* ---- 告警记录（只读） ---- */
+    '<div class="panel" style="margin-bottom:12px">' +
+      '<div class="panel-head"><span class="panel-title">告警记录</span>' +
+        (alertsHist.length
+          ? '<span class="badge warn">' + alertsHist.length + ' 条</span>'
+          : '<span class="badge mute">暂无</span>') +
+        '<span class="spacer"></span>' +
+        '<span style="font-size:10.5px;color:var(--ink-3)">' + escAttr(alertsDir) + '</span></div>' +
+      '<div class="panel-body">' +
+        '<div class="note" style="margin-bottom:12px">触发场景：LLM 不可用（欠费 / Key 失效）、' +
+        '出现人物表外的说话人、流水线致命错误。告警由内核写到 ' + escAttr(alertsDir) + '，这里只做展示。' +
+        '推送到飞书 / 企业微信 / 钉钉等平台后续再接。</div>' +
+        (alertsHist.length
+          ? '<div style="max-height:280px;overflow:auto"><table class="table">' +
+            '<thead><tr><th style="width:132px">时间</th><th style="width:62px">级别</th>' +
+            '<th style="width:112px">类型</th><th>消息</th></tr></thead><tbody>' +
+            alertsHist.map(h =>
+              '<tr><td style="font-size:11px;color:var(--ink-3)">' + escAttr(h.at) + '</td>' +
+              '<td><span class="badge ' + (h.level === 'FATAL' ? 'err' : 'warn') + '">' +
+              escAttr(h.level || 'WARN') + '</span></td>' +
+              '<td style="font-size:11px">' + escAttr(h.kind) + '</td>' +
+              '<td style="font-size:11.5px;white-space:pre-wrap">' +
+              escAttr(h.message) + '</td></tr>').join('') +
+            '</tbody></table></div>'
+          : '<div style="font-size:11.5px;color:var(--ink-3)">还没有告警记录。</div>') +
+      '</div>' +
+    '</div>' +
+
+    /* ---- 环境 ---- */
+    '<div class="panel" style="margin-bottom:12px">' +
+      '<div class="panel-head"><span class="panel-title">运行环境</span>' +
+      '<span class="spacer"></span><button class="btn btn-sm btn-ghost" data-act="reload-settings">刷新</button></div>' +
+      '<div class="panel-body">' +
+        '<div class="sys-grid">' +
+          sysItem('项目根目录', sysInfo.root, 'small') +
+          (gpu
+            ? '<div class="sys-item"><div class="k">GPU</div><div class="v">' + escAttr(gpu.name) + '</div>' +
+              '<div class="meter"><i style="width:' + gpuPct + '%"></i></div>' +
+              '<div class="k" style="margin-top:5px">' + gpu.used_mb + ' / ' + gpu.total_mb +
+              ' MB · 占用 ' + gpu.util + '%</div></div>'
+            : '<div class="sys-item"><div class="k">GPU</div><div class="v">未检测到</div></div>') +
+          '<div class="sys-item"><div class="k">磁盘剩余</div><div class="v">' +
+          sysInfo.disk_free_gb + ' GB</div>' +
+          '<div class="meter"><i style="width:' + diskUsedPct + '%"></i></div>' +
+          '<div class="k" style="margin-top:5px">共 ' + sysInfo.disk_total_gb + ' GB</div></div>' +
+          sysItem('Python', sysInfo.python, 'small') +
+        '</div>' +
+        '<div class="sep"></div>' +
+        '<div class="ro-list">' +
+          roRow('TTS 引擎', sysInfo.engine) +
+          roRow('标注模型', SETTINGS.llm.model || '—') +
+        '</div>' +
+        '<div style="font-size:10.5px;color:var(--ink-3);margin-top:9px;word-break:break-all">' +
+        escAttr(sysInfo.executable || '') + '</div>' +
+      '</div>' +
+    '</div>' +
+
+    '<div class="note">Key 用 <b>Windows DPAPI</b> 加密后存进 data\\llm.json：密文绑定当前 Windows 账户，' +
+    '换机器或换用户都解不开，误提交到仓库也没有泄露风险。' +
+    '<b>Web 界面、Agent（MCP）、命令行三条路径读的是同一份配置</b>，' +
+    '在这里配好之后，让 Agent 启动任务也不需要另外设置环境变量。</div>' +
+  '</div>';
+}
+
+/* ---------------- 章节抽屉 ---------------- */
+function openChapter(book, num) {
+  const b = BOOKS.find(x => x.id === book) || BOOKS[0];
+  const st = chapterState(b, num);
+  const dur = (b.durations && b.durations[num]) || 0;
+  const file = 'chapter' + String(num).padStart(3, '0');
+
+  $('dTitle').textContent = titleOf(b, num);
+  $('dSub').textContent = b.id + ' · 共 ' + b.total + ' 章 · 状态：' +
+    ({done:'已完成', synth:'合成中', failed:'失败', cast:'缺音色', pending:'未开始'})[st];
+
+  $('dBody').innerHTML =
+    '<div style="display:flex;gap:8px;margin-bottom:14px">' + stateBadge(st) + '</div>' +
+    '<div class="jd-grid" style="grid-template-columns:repeat(2,1fr);margin-bottom:14px">' +
+    jdCell('时长', dur ? mmss(dur) : '—') +
+    jdCell('剧本段数', '<span id="dSegs">—</span>') +
+    jdCell('标注', 'LLM') +
+    jdCell('成品', '<span style="font-size:11px">' + file + '.mp3</span>') + '</div>' +
+    '<div class="section-title" style="margin-top:16px">剧本</div>' +
+    '<div id="scriptBox"><div class="note">读取中…</div></div>' +
+    '<div class="section-title" style="margin-top:16px">文件</div>' +
+    '<div class="kv"><span class="k">剧本</span><span class="v" style="font-size:11px;' +
+    'font-family:Consolas,monospace">scripts\\' + b.id + '\\' + file + '.txt</span></div>' +
+    '<div class="kv"><span class="k">成品</span><span class="v" style="font-size:11px;' +
+    'font-family:Consolas,monospace">outputs\\final\\' + b.id + '\\' + file + '.mp3</span></div>';
+
+  // 剧本是异步取的：可能还没标注就打开抽屉，这属于正常情况
+  fetch('/api/script?book=' + encodeURIComponent(b.id) + '&num=' + num)
+    .then(r => r.json())
+    .then(d => {
+      const box = $('scriptBox');
+      if (!box) return;
+      if (!d.ok) {
+        box.innerHTML = '<div class="note">' + escAttr(d.error || '没有剧本') + '</div>';
+        return;
+      }
+      const segs = $('dSegs');
+      if (segs) segs.textContent = d.count + ' 段';
+
+      const counts = {};
+      d.lines.forEach(l => { counts[l.role] = (counts[l.role] || 0) + 1; });
+      const roles = Object.keys(counts).sort((x, y) => counts[y] - counts[x]);
+      const body = d.lines.slice(0, 60).map(l => {
+        let cls = 'nar';
+        if (l.role !== '旁白') {
+          const i = roles.indexOf(l.role);
+          cls = i % 2 === 0 ? 'r2' : 'r3';
+        }
+        return '<div class="line"><span class="role ' + cls + '">' + escAttr(l.role) +
+               '</span><span class="txt">' + escAttr(l.text) + '</span></div>';
+      }).join('');
+
+      box.innerHTML = '<div class="script" style="max-height:250px;overflow:auto">' + body + '</div>' +
+        (d.lines.length > 60
+          ? '<div style="font-size:11px;color:var(--ink-3);margin-top:6px">只显示前 60 段，共 ' +
+            d.count + ' 段</div>'
+          : '') +
+        '<div style="margin-top:9px;font-size:11px;color:var(--ink-3);line-height:1.7">出场角色：' +
+        roles.map(r => r + ' ' + counts[r] + ' 段').join(' · ') + '</div>';
+    })
+    .catch(() => {
+      const box = $('scriptBox');
+      if (box) box.innerHTML = '<div class="note err">读取剧本失败，服务可能没在运行</div>';
+    });
+
+  $('drawerMask').classList.add('on');
+  $('drawer').classList.add('on');
+  state.chapter = {book: b.id, num};
+}
+
+/* ---------------- 播放条 ---------------- */
+const audio = new Audio();
+audio.preload = 'none';
+
+function showPlaybar(title, sub, src) {
+  $('pbTitle').textContent = title;
+  $('pbSub').textContent = sub;
+  const wave = $('pbWave');
+  if (!wave.children.length) {
+    let bars = '';
+    for (let i = 0; i < 70; i++) {
+      const h = 20 + Math.abs(Math.sin(i * 1.7) * 55) + Math.random() * 20;
+      bars += '<i style="height:' + Math.min(h, 100) + '%"></i>';
+    }
+    wave.innerHTML = bars;
+  }
+  $('playbar').classList.add('on');
+  paintWave(0);
+  $('pbTime').textContent = '0:00 / 0:00';
+
+  if (!src) {
+    audio.removeAttribute('src');
+    toast('演示模式：音频由 Web 服务提供，请用 bat 启动后访问');
+    return;
+  }
+  audio.src = src;
+  audio.play().then(() => setPbIcon(true)).catch(() => {
+    toast('音频没能加载，可能该章还没有成品 mp3');
+    setPbIcon(false);
+  });
+}
+
+function paintWave(pct) {
+  const kids = $('pbWave').children;
+  const cut = Math.round(pct * kids.length);
+  for (let i = 0; i < kids.length; i++) kids[i].className = i < cut ? 'p' : '';
+}
+
+function setPbIcon(on) {
+  $('pbToggle').innerHTML = on
+    ? '<svg viewBox="0 0 16 16"><rect x="4" y="3" width="3.2" height="10" rx="1"/><rect x="8.8" y="3" width="3.2" height="10" rx="1"/></svg>'
+    : '<svg viewBox="0 0 16 16"><path d="M4.5 3l8 5-8 5z"/></svg>';
+}
+
+/* ---------------- 渲染与路由 ---------------- */
+const VIEW_TITLE = {overview:'总览', books:'书目', jobs:'任务', voices:'音色库', outputs:'成品库', cast:'选角', settings:'设置'};
+
+function render() {
+  const map = {overview: viewOverview, books: viewBooks, jobs: viewJobs,
+               voices: viewVoices, outputs: viewOutputs, cast: viewCast, settings: viewSettings};
+  $('root').innerHTML = (map[state.view] || viewOverview)();
+
+  document.querySelectorAll('.nav-item').forEach(el =>
+    el.classList.toggle('active', el.dataset.view === state.view));
+
+  $('crumb').innerHTML = state.view === 'overview'
+    ? '<b>总览</b>'
+    : '<span>Book2Audio</span><span class="crumb-sep">/</span><b>' + VIEW_TITLE[state.view] + '</b>';
+
+  // 顶栏数据来源指示灯：接上 server.py 才显示「实时数据」
+  if (LIVE) {
+    $('enginePill').innerHTML = META.llm_key === false
+      ? '<i class="dot" style="background:#e08a1e"></i>实时数据 · 缺 LLM Key'
+      : '<i class="dot live"></i>实时数据';
+  } else {
+    $('enginePill').innerHTML = '<i class="dot idle"></i>演示数据';
+  }
+
+  // 侧栏计数跟随真实数据
+  const counts = [
+    BOOKS.length,
+    JOBS.length,
+    TOTAL_VOICES,
+    BOOKS.reduce((a, b) => a + (b.mp3 || 0), 0)
+  ];
+  document.querySelectorAll('.nav-item .count').forEach((el, i) => {
+    if (counts[i] != null) el.textContent = counts[i];
+  });
+
+  // 侧栏显存条用 nvidia-smi 的实测值，不再写死
+  const gpuInfo = SETTINGS && SETTINGS.system && SETTINGS.system.gpu;
+  if (gpuInfo && $('vramBar')) {
+    const pct = Math.round(gpuInfo.used_mb / gpuInfo.total_mb * 100);
+    $('vramBar').style.width = pct + '%';
+    $('vramText').textContent = '显存 ' + (gpuInfo.used_mb / 1024).toFixed(1) +
+      ' / ' + (gpuInfo.total_mb / 1024).toFixed(1) + ' GB';
+  }
+
+  $('root').scrollTop = 0;
+
+  // 任务页的日志是异步补的，不阻塞首屏
+  if (state.view === 'jobs' && LIVE && JOBS.length) {
+    const j = JOBS[Math.min(state.job, JOBS.length - 1)];
+    if (j) loadLog(j.id);
+  }
+}
+
+function goto(view) {
+  state.view = view;
+  if (view !== 'outputs') $('playbar').classList.remove('on');
+  if (location.hash !== '#' + view) location.hash = view;
+  if (view === 'cast' && !CAST) {
+    // 先画骨架再取数据，避免第一帧是空白
+    render();
+    loadCast(state.book).then(() => { if (state.view === 'cast') render(); });
+    return;
+  }
+  render();
+}
+
+window.addEventListener('hashchange', () => {
+  const v = location.hash.replace('#', '').split('?')[0];
+  if (VIEW_TITLE[v] && v !== state.view) {
+    state.view = v;
+    if (v !== 'outputs') $('playbar').classList.remove('on');
+    render();
+  }
+});
+
+/* ---------------- 事件 ---------------- */
+document.addEventListener('click', (e) => {
+  const nav = e.target.closest('.nav-item');
+  if (nav) { goto(nav.dataset.view); return; }
+
+  const el = e.target.closest('[data-act]');
+  if (!el) return;
+  const act = el.dataset.act;
+
+  if (act === 'goto') { goto(el.dataset.view); return; }
+
+  if (act === 'pick-book') {
+    state.book = el.dataset.book;
+    state.filter = 'all';
+    if (el.dataset.goto) goto(el.dataset.goto); else render();
+    return;
+  }
+
+  if (act === 'pick-job') {
+    state.job = Number(el.dataset.job);
+    render();
+    return;
+  }
+
+  if (act === 'filter') {
+    state.filter = el.dataset.filter;
+    render();
+    return;
+  }
+
+  if (act === 'chapter') {
+    openChapter(state.book, Number(el.dataset.num));
+    return;
+  }
+
+  if (act === 'close-drawer') {
+    $('drawerMask').classList.remove('on');
+    $('drawer').classList.remove('on');
+    return;
+  }
+
+  if (act === 'd-play') {
+    const c = state.chapter;
+    if (!c) { toast('先选一章'); return; }
+    const b = BOOKS.find(x => x.id === c.book);
+    const file = 'chapter' + String(c.num).padStart(3, '0') + '.mp3';
+    const src = LIVE ? ('/files/' + encodeURIComponent(c.book) + '/' + file) : '';
+    showPlaybar(b ? titleOf(b, c.num) : file, c.book + ' · ' + file, src);
+    return;
+  }
+
+  if (act === 'd-rerun') {
+    const c = state.chapter;
+    if (!c) { toast('先选一章'); return; }
+    if (!LIVE) { toast('演示模式：需要启动 Web 服务'); return; }
+    if (!window.confirm('重跑《' + c.book + '》第 ' + c.num + ' 章？\n\n' +
+                        '会重新标注并合成，覆盖现有剧本和音频，大约需要 15 分钟 GPU 时间。')) return;
+    toast('正在提交重跑…');
+    postJSON('/api/jobs', {
+      book: c.book, chapters: String(c.num), force: true
+    }).then(r => {
+      if (r.ok) {
+        toast('已启动：' + r.job_id);
+        refresh().then(() => goto('jobs'));
+      } else {
+        toast('启动失败：' + String(r.error || '').split('\n')[0]);
+      }
+    });
+    return;
+  }
+
+  if (act === 'd-script-file') {
+    const c = state.chapter;
+    if (!c) return;
+    const path = 'scripts\\' + c.book + '\\chapter' +
+      String(c.num).padStart(3, '0') + '.txt';
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(path).then(() => toast('已复制：' + path))
+        .catch(() => toast(path));
+    } else {
+      toast(path);
+    }
+    return;
+  }
+
+  if (act === 'open-import') {
+    const f = $('importFile');
+    if (f) f.value = '';
+    $('importName').value = '';
+    $('importResult').innerHTML = '';
+    $('importMask').classList.add('on');
+    return;
+  }
+
+  if (act === 'close-import') { $('importMask').classList.remove('on'); return; }
+
+  if (act === 'do-import') {
+    const input = $('importFile');
+    if (!input || !input.files || !input.files.length) {
+      toast('先选一个 .epub 或 .txt 文件');
+      return;
+    }
+    const fd = new FormData();
+    fd.append('file', input.files[0]);
+    const nm = ($('importName').value || '').trim();
+    if (nm) fd.append('book', nm);
+
+    const btn = $('importBtn');
+    btn.disabled = true;
+    btn.textContent = '解析中…';
+    $('importResult').innerHTML = '<div class="test-result">' +
+      '<div class="r1"><i class="dot busy"></i>正在上传并解析，大文件可能要几十秒</div></div>';
+
+    fetch('/api/import', {method: 'POST', body: fd})
+      .then(r => r.json())
+      .then(d => {
+        if (d.ok) {
+          const info = d.info || {};
+          $('importResult').innerHTML = '<div class="test-result ok">' +
+            '<div class="r1">导入成功</div><div style="margin-top:3px">《' +
+            escAttr(info.book || '') + '》 ' + (info.chapters || 0) + ' 章 · ' +
+            (info.characters || 0) + ' 个候选角色</div></div>';
+          toast('已导入《' + (info.book || '') + '》');
+          refresh().then(() => {
+            if (info.book) state.book = info.book;
+            setTimeout(() => {
+              $('importMask').classList.remove('on');
+              goto('books');
+            }, 800);
+          });
+        } else {
+          $('importResult').innerHTML = '<div class="test-result err">' +
+            '<div class="r1">导入失败</div><div class="r2">' +
+            escAttr(d.error || '') + '</div></div>';
+        }
+      })
+      .catch(e => {
+        $('importResult').innerHTML = '<div class="test-result err">' +
+          '<div class="r1">请求失败</div><div class="r2">' + escAttr(String(e)) + '</div></div>';
+      })
+      .finally(() => { btn.disabled = false; btn.textContent = '开始导入'; });
+    return;
+  }
+
+  if (act === 'open-modal') { syncModalBooks(); $('modalMask').classList.add('on'); return; }
+  if (act === 'close-modal') { $('modalMask').classList.remove('on'); return; }
+
+  if (act === 'submit-job') {
+    const book = $('mBook').value;
+    const range = $('mRange').value.trim();
+    const tempo = Number($('mTempoVal').textContent);
+    const modeEl = document.querySelector('#mModes .mode.on');
+    const mode = modeEl ? modeEl.dataset.mode : 'full';
+    const force = $('mForce').classList.contains('on');
+    $('modalMask').classList.remove('on');
+    if (!LIVE) {
+      toast('演示模式：请用「启动Web控制台.bat」打开页面后再提交任务');
+      return;
+    }
+    toast('正在启动《' + book + '》…');
+    postJSON('/api/jobs', {
+      book: book, chapters: range, tempo: tempo, force: force,
+      annotate_only: mode === 'annotate',
+      skip_annotate: mode === 'synth'
+    }).then(r => {
+      if (r.ok) {
+        toast('已启动：' + r.job_id);
+        refresh().then(() => goto('jobs'));
+      } else {
+        toast('启动失败：' + String(r.error || '未知错误').split('\n')[0]);
+      }
+    });
+    return;
+  }
+
+  if (act === 'resume-job') {
+    const book = el.dataset.book || '';
+    const num = el.dataset.num || '';
+    if (!LIVE) { toast('演示模式：需要先启动 Web 服务'); return; }
+    if (!num) { toast('找不到可续跑的章节'); return; }
+    if (!window.confirm('从《' + book + '》第 ' + num + ' 章开始续跑？\n任务在后台进程执行，会占用 GPU。')) return;
+    toast('正在启动…');
+    postJSON('/api/jobs', {book: book, chapters: num}).then(r => {
+      if (r.ok) { toast('已启动：' + r.job_id); refresh(); }
+      else toast('启动失败：' + String(r.error || '').split('\n')[0]);
+    });
+    return;
+  }
+
+  if (act === 'test-llm') {
+    LLM_DRAFT = readLlmForm();
+    LLM_TEST = {pending: true};
+    render();
+    postJSON('/api/settings/test', LLM_DRAFT).then(r => {
+      LLM_TEST = r;
+      render();
+    });
+    return;
+  }
+
+  if (act === 'save-llm') {
+    const payload = readLlmForm();
+    postJSON('/api/settings', payload).then(r => {
+      if (r.ok) {
+        SETTINGS = r.settings;
+        LLM_DRAFT = null;
+        LLM_TEST = null;
+        toast('已保存到 ' + (SETTINGS.llm.cfg_path || 'data/llm.json'));
+      } else {
+        toast('保存失败：' + String(r.error || '').split('\n')[0]);
+      }
+      render();
+    });
+    return;
+  }
+
+  if (act === 'clear-key') {
+    if (!window.confirm('清除 data/llm.json 里保存的 API Key？\n环境变量里的 Key 不受影响。')) return;
+    postJSON('/api/settings', {api_key: '', clear_key: true}).then(r => {
+      if (r.ok) {
+        SETTINGS = r.settings;
+        LLM_TEST = null;
+        toast('已清除保存的 Key');
+      } else {
+        toast('清除失败：' + String(r.error || ''));
+      }
+      render();
+    });
+    return;
+  }
+
+  if (act === 'reload-settings') {
+    fetch('/api/settings', {cache: 'no-store'})
+      .then(r => r.json())
+      .then(d => { SETTINGS = d; LLM_DRAFT = null; render(); toast('已刷新'); })
+      .catch(() => toast('刷新失败'));
+    return;
+  }
+
+  if (act === 'dl-model') {
+    const name = el.dataset.name || '';
+    if (!window.confirm('开始下载 ' + name + '？\n\n约 4.2 GB，默认走 hf-mirror 镜像，' +
+                        '耗时取决于带宽。')) return;
+    toast('正在启动下载…');
+    postJSON('/api/models/download', {name: name}).then(r => {
+      if (r.ok) {
+        toast('下载已开始，进度会自动刷新');
+        loadModels().then(() => {
+          if (state.view === 'settings') refreshModelRows();
+          pollModels();
+        });
+      } else {
+        toast('启动失败：' + String(r.error || '').split('\n')[0]);
+      }
+    });
+    return;
+  }
+
+  if (act === 'reload-models') {
+    loadModels().then(() => {
+      if (state.view === 'settings') refreshModelRows();
+      toast('已刷新模型状态');
+    });
+    return;
+  }
+
+  if (act === 'copy-id') {
+    const id = el.dataset.id || '';
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(id).then(() => toast('已复制 ' + id))
+        .catch(() => toast(id));
+    } else {
+      toast(id);
+    }
+    return;
+  }
+
+  if (act === 'stop-job') {
+    const id = el.dataset.id || '';
+    const job = JOBS.find(j => j.id === id);
+    if (!job || !job.alive) { toast('该任务进程已退出，无需终止'); return; }
+    if (!window.confirm('确认终止 ' + id + '？已完成章节不会丢失。')) return;
+    postJSON('/api/jobs/stop', {job_id: id}).then(r => {
+      toast(r.ok ? '已终止，进度已保留' : '终止失败：' + String(r.error || '').split('\n')[0]);
+      refresh();
+    });
+    return;
+  }
+
+  if (act === 'cast-book') {
+    state.book = el.dataset.book;
+    CAST_SEL = null;
+    loadCast(state.book).then(() => { if (state.view === 'cast') render(); });
+    return;
+  }
+  if (act === 'cast-filter') { CAST_FILTER = el.dataset.k; render(); return; }
+  if (act === 'cast-pick') { CAST_SEL = el.dataset.name; render(); return; }
+  if (act === 'cast-refresh') {
+    loadCast(state.book).then(() => render());
+    return;
+  }
+  if (act === 'cast-save-char') {
+    if (!CAST_SEL) return;
+    postJSON('/api/cast/character', {
+      book: CAST.book, name: CAST_SEL,
+      gender: $('cGender').value, age: $('cAge').value,
+      kind: $('cKind').value, note: $('cNote').value
+    }).then(r => {
+      toast(r.ok ? '已保存人物设定：' + CAST_SEL : '保存失败：' + (r.error || ''));
+      return loadCast(CAST.book);
+    }).then(() => render());
+    return;
+  }
+  if (act === 'cast-fill') {
+    const g = {male: '男性', female: '女性'}[$('cGender').value] || '男性';
+    const age = $('cAge').value;
+    const kind = $('cKind').value;
+    const ageTxt = age ? age + '岁' : '中年';
+    const tone = kind === '群演' ? '音色普通不抢戏' : '音色有辨识度';
+    const f0 = $('vLo').value && $('vHi').value
+      ? '基频约 ' + $('vLo').value + '–' + $('vHi').value + 'Hz。'
+      : '';
+    $('vInstruct').value = ageTxt + g + (kind ? '，' + kind + '角色' : '') +
+      '，' + tone + '，语速自然，语调不过度起伏。' + f0;
+    if (!$('vSample').value) $('vSample').value = '这件事，我得先想想。';
+    return;
+  }
+  if (act === 'cast-save-voice') {
+    if (!CAST_SEL) return;
+    const lo = Number($('vLo').value), hi = Number($('vHi').value);
+    postJSON('/api/cast/voice', {
+      role: CAST_SEL,
+      gender: $('cGender').value, age: $('cAge').value,
+      instruct: $('vInstruct').value, sample: $('vSample').value,
+      target_f0: [lo, hi]
+    }).then(r => {
+      toast(r.ok ? '已保存音色设计：' + CAST_SEL : '保存失败：' + (r.error || ''));
+      return loadCast(CAST.book);
+    }).then(() => render());
+    return;
+  }
+  if (act === 'cast-build' || act === 'cast-build-missing') {
+    let roles;
+    if (act === 'cast-build') {
+      roles = CAST_SEL ? [CAST_SEL] : [];
+    } else {
+      roles = (CAST.characters || [])
+        .filter(c => c.lines > 0 && c.in_cast && !c.has_wav)
+        .map(c => c.name);
+    }
+    if (!roles.length) { toast('没有可生成的角色'); return; }
+    if (roles.length > 1 &&
+        !window.confirm('将生成 ' + roles.length + ' 个角色的音色，预计 ' +
+                        Math.ceil(roles.length * 1.5) + ' 分钟并独占 GPU。\n\n确定继续？')) return;
+    postJSON('/api/cast/build', {roles: roles, takes: 4}).then(async r => {
+      if (!r.ok) { toast('无法开始：' + (r.error || '')); return; }
+      toast('已开始生成 ' + roles.length + ' 个角色的音色');
+      await loadCastBuild();
+      render();
+    });
+    return;
+  }
+  if (act === 'cast-play') {
+    if (!CAST_SEL) return;
+    showPlaybar(CAST_SEL + ' · 参考音色', 'outputs/cast/' + CAST_SEL + '.wav',
+                '/api/cast/wav?role=' + encodeURIComponent(CAST_SEL));
+    return;
+  }
+
+  if (act === 'play-voice') {
+    const role = el.dataset.role || '';
+    const src = LIVE
+      ? ('/api/voice-sample?role=' + encodeURIComponent(role))
+      : '';
+    showPlaybar(role + ' · 音色样本', '原始参考音频', src);
+    return;
+  }
+
+  if (act === 'play-file') {
+    const name = el.dataset.name || '';
+    const b = BOOKS.find(x => x.id === state.book) || BOOKS[0];
+    const src = LIVE ? ('/files/' + encodeURIComponent(b.id) + '/' + encodeURIComponent(name)) : '';
+    const m = name.match(/(\d+)/);
+    const num = m ? parseInt(m[1], 10) : null;
+    showPlaybar(num ? titleOf(b, num) : name, b.id + ' · ' + name, src);
+    return;
+  }
+
+  if (act === 'pb-download') {
+    const src = audio.getAttribute('src');
+    if (!src) { toast('播放条里没有音频'); return; }
+    const a = document.createElement('a');
+    a.href = src + (src.indexOf('?') >= 0 ? '&' : '?') + 'download=1';
+    a.download = '';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    toast('开始下载');
+    return;
+  }
+
+  if (act === 'export-zip') {
+    const b = BOOKS.find(x => x.id === state.book) || BOOKS[0];
+    if (!b) return;
+    if (!LIVE) { toast('需要先启动 Web 服务'); return; }
+    toast('正在打包《' + b.id + '》，文件较大请稍候');
+    window.location.href = '/api/export?book=' + encodeURIComponent(b.id);
+    return;
+  }
+
+  if (act === 'refresh-all') {
+    refresh().then(() => toast('已刷新'));
+    return;
+  }
+
+  if (act === 'demo') {
+    toast(el.dataset.msg || '演示原型：该功能待接入');
+    return;
+  }
+});
+
+$('drawerMask').addEventListener('click', () => {
+  $('drawerMask').classList.remove('on');
+  $('drawer').classList.remove('on');
+});
+
+$('modalMask').addEventListener('click', (e) => {
+  if (e.target === $('modalMask')) $('modalMask').classList.remove('on');
+});
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    $('drawerMask').classList.remove('on');
+    $('drawer').classList.remove('on');
+    $('modalMask').classList.remove('on');
+  }
+});
+
+// 弹窗内交互
+function syncModalBooks() {
+  const sel = $('mBook');
+  const cur = sel.value;
+  sel.innerHTML = BOOKS.map(b => '<option>' + b.id + '</option>').join('');
+  if (BOOKS.some(b => b.id === cur)) sel.value = cur;
+  updateRangeHint();
+}
+
+function updateRangeHint() {
+  const b = BOOKS.find(x => x.id === $('mBook').value) || BOOKS[0];
+  if (!b) return;
+  const hint = $('mRange').parentNode.querySelector('.hint');
+  if (hint) {
+    hint.textContent = '支持 1-10 / 3,7,9 / 2-4,8；本书 ' + b.total + ' 章，已完成 ' +
+      b.done.length + ' 章，留空跑全部未完成章节';
+  }
+}
+
+$('mBook').addEventListener('change', updateRangeHint);
+$('mTempo').addEventListener('input', (e) => {
+  $('mTempoVal').textContent = Number(e.target.value).toFixed(2);
+});
+$('mModes').addEventListener('click', (e) => {
+  const m = e.target.closest('.mode');
+  if (!m) return;
+  document.querySelectorAll('#mModes .mode').forEach(x => x.classList.remove('on'));
+  m.classList.add('on');
+});
+$('mForce').addEventListener('click', () => $('mForce').classList.toggle('on'));
+
+// 播放条开关：状态由 audio 元素驱动，不在 JS 里另记一份
+$('pbToggle').addEventListener('click', () => {
+  if (!audio.getAttribute('src')) {
+    toast('演示模式：没有可播放的音频源');
+    return;
+  }
+  if (audio.paused) audio.play().catch(() => {});
+  else audio.pause();
+});
+
+audio.addEventListener('play', () => setPbIcon(true));
+audio.addEventListener('pause', () => setPbIcon(false));
+audio.addEventListener('ended', () => { setPbIcon(false); paintWave(0); });
+audio.addEventListener('loadedmetadata', () => {
+  $('pbTime').textContent = '0:00 / ' + clock(audio.duration);
+});
+audio.addEventListener('timeupdate', () => {
+  const dur = audio.duration || 0;
+  const cur = audio.currentTime || 0;
+  $('pbTime').textContent = clock(cur) + ' / ' + clock(dur);
+  paintWave(dur ? cur / dur : 0);
+});
+
+// 初始渲染（支持 #books / #jobs 直接定位，可带 ?book=书名）
+const initView = location.hash.replace('#', '').split('?')[0];
+if (VIEW_TITLE[initView]) state.view = initView;
+const bookParam = location.hash.match(/[?&]book=([^&]+)/);
+if (bookParam) state.book = decodeURIComponent(bookParam[1]);
+
+/* ---------------- 数据接入 ---------------- */
+let LIVE = false;
+let META = {};
+let SETTINGS = null;    // /api/settings 的快照
+let LLM_DRAFT = null;   // 设置页正在编辑但未保存的值（避免测试一次就被重置）
+let LLM_TEST = null;    // 最近一次连接测试的结果
+let ALERTS = null;      // /api/alerts 的快照（配置 + 历史）
+let TOTAL_VOICES = 54;  // cast.json 的音色总数（VOICES 只取前 18 个用于展示）
+let MODELS = null;      // 三个模型权重的检测结果
+let MODEL_ENDPOINT = '';// 当前下载走的源
+let MODEL_TIMER = null; // 下载中的轮询定时器
+
+function applyState(d) {
+  // 空数组也要替换：开源仓库里 data/books 是空的，如果这里跳过，
+  // 界面会继续显示内置的三本示例书，让人以为「有书但跑不动」。
+  if (Array.isArray(d.books)) {
+    BOOKS = d.books.map(b => Object.assign({genre: GENRE[b.id] || '有声书', avgDur: 0}, b));
+  }
+  if (Array.isArray(d.jobs)) {
+    JOBS = d.jobs.map(j => ({
+      id: j.job_id, book: j.book, status: j.status, alive: j.alive, mode: j.mode,
+      started: j.started, finished: j.finished, targets: j.targets, done: j.done,
+      current: j.current, segment: j.segment, tempo: j.tempo || 1, log: j.log
+    }));
+  }
+  if (Array.isArray(d.voices) && d.voices.length) {
+    TOTAL_VOICES = d.voices.length;
+    VOICES = d.voices.slice(0, 18).map(v => ({
+      role: v.role, gender: v.gender, age: v.age,
+      f0: (v.f0 && v.f0.length === 2) ? v.f0 : [RANGE.min, RANGE.max],
+      instruct: v.instruct || '', lead: v.role === '旁白'
+    }));
+  }
+  META = d.meta || {};
+  LIVE = true;
+  if (BOOKS.length && !BOOKS.some(b => b.id === state.book)) state.book = BOOKS[0].id;
+  state.job = Math.min(state.job, Math.max(JOBS.length - 1, 0));
+}
+
+/* 没有书时给一句可执行的指引，而不是让用户对着空网格发呆 */
+function emptyBooks(message) {
+  return '<div class="panel"><div class="panel-body" style="padding:44px 24px;text-align:center">' +
+    '<div style="font-size:33px;line-height:1;margin-bottom:12px;opacity:.35">📚</div>' +
+    '<div style="font-size:13.5px;font-weight:640">还没有可制作的书</div>' +
+    '<div style="font-size:12px;color:var(--ink-3);margin:7px auto 16px;max-width:460px;line-height:1.75">' +
+    (message || '把 epub / txt 放到 data\\books\\&lt;书名&gt;\\ 下并解析分章后，这里会出现章节网格。') +
+    '</div>' +
+    '<div style="display:inline-flex;gap:8px">' +
+    '<button class="btn btn-primary" data-act="open-import">导入书籍</button>' +
+    '<button class="btn" data-act="goto" data-view="settings">检查配置</button></div>' +
+    '</div></div>';
+}
+
+document.addEventListener('input', (e) => {
+  if (!e.target || e.target.id !== 'castQ') return;
+  const pos = e.target.selectionStart;
+  CAST_Q = e.target.value;
+  render();                       // 整页重绘会丢焦点，所以下面立刻还回去
+  const box = $('castQ');
+  if (box) {
+    box.focus();
+    try { box.setSelectionRange(pos, pos); } catch (err) { /* 忽略 */ }
+  }
+});
+
+async function boot() {
+  try {
+    const r = await fetch('/api/state', {cache: 'no-store'});
+    if (r.ok) applyState(await r.json());
+  } catch (e) {
+    /* file:// 直接打开，或 server.py 没起 —— 用内置快照兜底 */
+  }
+  try {
+    const r = await fetch('/api/settings', {cache: 'no-store'});
+    if (r.ok) SETTINGS = await r.json();
+  } catch (e) { /* 设置页会提示需要服务 */ }
+  try {
+    const r = await fetch('/api/alerts', {cache: 'no-store'});
+    if (r.ok) ALERTS = await r.json();
+  } catch (e) { /* 告警卡片会显示未配置 */ }
+  await loadModels();
+  if ((MODELS || []).some(m => m.downloading)) pollModels();
+  // 选角数据只用于侧栏徽标和选角页，失败也不影响其它页面
+  loadCast(state.book).then(() => { if (state.view === 'cast') render(); });
+  render();
+}
+
+boot();
+</script>
+</body>
+</html>
