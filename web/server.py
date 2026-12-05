@@ -660,6 +660,29 @@ def start_model_download(name):
     return True, name
 
 
+def final_only_payload(known):
+    out = []
+    if not os.path.isdir(FINAL_DIR):
+        return out
+    for name in sorted(os.listdir(FINAL_DIR)):
+        if name in known:
+            continue
+        d = os.path.join(FINAL_DIR, name)
+        if not os.path.isdir(d):
+            continue
+        files = []
+        for f in sorted(os.listdir(d)):
+            if not f.lower().endswith(".mp3"):
+                continue
+            m = re.match(r"chapter0*(\d+)", f, re.I)
+            files.append({"name": f, "num": int(m.group(1)) if m else None,
+                          "size": os.path.getsize(os.path.join(d, f))})
+        if not files:
+            continue
+        out.append({"id": name, "files": files, "orphan": True})
+    return out
+
+
 def state_payload():
     # 语速只存在 job 记录里，state 没有这个字段；按书取最近一次实际用过的值。
     raw_jobs = M.recent_jobs(20)
@@ -686,6 +709,7 @@ def state_payload():
         "books": books,
         "jobs": jobs,
         "voices": voices_payload(),
+        "finalOnly": final_only_payload({b["id"] for b in books}),
         "meta": {
             "root": ROOT,
             "engine": "Qwen3-TTS-12Hz-1.7B-VoiceDesign",
