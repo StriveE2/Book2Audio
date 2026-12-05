@@ -308,6 +308,25 @@ def group_frontend():
     miss_nav = sorted(nav_views - titled)
     rec("导航项都有对应视图", not miss_nav, "缺视图: %s" % (miss_nav or "无"), "前端")
 
+    # 分页：每个列表页都要有分页控件，且翻页/改每页条数都有处理分支。
+    # 之前踩过坑：只扫 data-act 按钮，漏掉别的选择器，所以这里单独查。
+    rec("分页默认每页 10 条", "let DEFAULT_PAGE_SIZE = 10" in html,
+        "DEFAULT_PAGE_SIZE", "前端")
+    rec("分页可选每页条数", "const PAGE_SIZES = [10, 20, 50, 100]" in html,
+        "10/20/50/100", "前端")
+    for key in ("voices", "outputs", "jobs", "cast"):
+        ok = ("pagerHtml('%s'" % key) in html
+        rec("列表 %s 有分页控件" % key, ok, "", "前端")
+    rec("翻页动作有处理分支", "act === 'page'" in html, "", "前端")
+    rec("每页条数切换有监听", 'data-page-size="' in html and "addEventListener('change'" in html,
+        "", "前端")
+
+    # 成品库不能再写死单本书：必须聚合所有作品的 files
+    rec("成品库聚合全部作品", "BOOKS.forEach(b =>" in html and "outputRows()" in html,
+        "outputRows 遍历 BOOKS", "前端")
+    rec("成品行带书名", 'data-act="play-file" data-book="' in html,
+        "play-file 用 data-book", "前端")
+
     js = re.search(r"<script>(.*?)</script>", html, re.S).group(1)
     tmp = os.path.join(ROOT, "_selftest.js")
     io.open(tmp, "w", encoding="utf-8").write(js)

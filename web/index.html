@@ -215,6 +215,23 @@ button{font-family:inherit}
 .chip:hover{border-color:var(--border-2);color:var(--ink)}
 .chip.on{background:var(--accent-bg);border-color:#ccd0f8;color:var(--accent);font-weight:600}
 .chip .n{font-size:10.5px;opacity:.75;font-variant-numeric:tabular-nums}
+/* 分页控件：所有列表页共用 */
+.pager{display:flex;align-items:center;gap:6px;padding:10px 15px;flex-wrap:wrap}
+.pager.bare{padding:10px 0 0}
+.pg-info{font-size:11px;color:var(--ink-3);font-variant-numeric:tabular-nums}
+.pg-btn{
+  min-width:26px;height:25px;padding:0 8px;border-radius:6px;border:1px solid var(--border);
+  background:var(--surface);font-size:11.5px;color:var(--ink-2);cursor:pointer;transition:.13s;
+  font-variant-numeric:tabular-nums;
+}
+.pg-btn:hover:not(:disabled){border-color:var(--border-2);color:var(--ink)}
+.pg-btn.on{background:var(--accent-bg);border-color:#ccd0f8;color:var(--accent);font-weight:600}
+.pg-btn:disabled{opacity:.4;cursor:not-allowed}
+.pg-gap{font-size:11px;color:var(--ink-3);padding:0 2px}
+.pg-size{
+  height:25px;padding:0 6px;border-radius:6px;border:1px solid var(--border);
+  background:var(--surface);font-size:11.5px;color:var(--ink-2);cursor:pointer;
+}
 .legend{display:flex;gap:12px;margin-left:auto;font-size:10.5px;color:var(--ink-3);align-items:center}
 .legend span{display:inline-flex;align-items:center;gap:4px}
 .lg{width:8px;height:8px;border-radius:2px}
@@ -770,7 +787,7 @@ let JOBS = [
   }
 ];
 
-const state = {view:'overview', book:'归途灯火', filter:'all', job:0, chapter:null};
+const state = {view:'overview', book:'归途灯火', filter:'all', job:0, chapter:null, outBook:'all'};
 
 /* ---------------- 工具函数 ---------------- */
 const $ = (id) => document.getElementById(id);
@@ -778,6 +795,95 @@ const fmtInt = (n) => n.toLocaleString('en-US');
 // 局部刷新：只更新某个容器的 innerHTML，不做整页 render()。
 // 筛选/搜索/选中等高频交互用它，避免重绘全页带来的闪烁、丢焦点和状态丢失。
 const patch = (id, html) => { const el = $(id); if (el) el.innerHTML = html; };
+
+/* ---------------- 分页 ---------------- */
+// 所有列表页共用一套分页：默认每页 10 条，可切 10/20/50/100。
+// 每页条数是全局偏好（存 localStorage），页码按列表 key 各自独立保存。
+const PAGE_SIZES = [10, 20, 50, 100];
+const PAGER = {};
+let DEFAULT_PAGE_SIZE = 10;
+try {
+  const saved = Number(localStorage.getItem('b2a.pageSize'));
+  if (PAGE_SIZES.indexOf(saved) > -1) DEFAULT_PAGE_SIZE = saved;
+} catch (e) { /* file:// 或隐私模式下 localStorage 不可用，用默认值 */ }
+
+function pageState(key) {
+  if (!PAGER[key]) PAGER[key] = {page: 1, size: DEFAULT_PAGE_SIZE};
+  return PAGER[key];
+}
+
+// 算当前页的区间。筛选/搜索会让总数变少，这里把越界页码夹回有效范围，
+// 否则会出现「停在第 5 页但只剩 2 页」的空白列表。
+function pageRange(key, total) {
+  const st = pageState(key);
+  const pages = Math.max(1, Math.ceil(total / st.size));
+  if (st.page > pages) st.page = pages;
+  if (st.page < 1) st.page = 1;
+  const start = (st.page - 1) * st.size;
+  return {page: st.page, pages: pages, size: st.size, total: total,
+          start: start, end: Math.min(start + st.size, total)};
+}
+
+function pageItems(key, items) {
+  const r = pageRange(key, items.length);
+  return items.slice(r.start, r.end);
+}
+
+function resetPage(key) { pageState(key).page = 1; }
+
+// 页码按钮只留当前页前后各 1 页，其余折叠成 …，避免上千条时把控件撑爆
+function pageButtonsHtml(key, r) {
+  const nums = [];
+  const push = (n) => { if (n >= 1 && n <= r.pages && nums.indexOf(n) < 0) nums.push(n); };
+  push(1);
+  for (let n = r.page - 1; n <= r.page + 1; n++) push(n);
+  push(r.pages);
+  nums.sort((a, b) => a - b);
+  let out = '';
+  let prev = 0;
+  for (const n of nums) {
+    if (prev && n - prev > 1) out += '<span class="pg-gap">…</span>';
+    out += '<button class="pg-btn' + (n === r.page ? ' on' : '') + '" data-act="page" data-key="' +
+      key + '" data-page="' + n + '">' + n + '</button>';
+    prev = n;
+  }
+  return out;
+}
+
+function pagerHtml(key, total, bare) {
+  const r = pageRange(key, total);
+  const opts = PAGE_SIZES.map(s =>
+    '<option value="' + s + '"' + (s === r.size ? ' selected' : '') + '>' + s + ' 条/页</option>').join('');
+  const span = r.total ? '（' + fmtInt(r.start + 1) + '–' + fmtInt(r.end) + '）' : '';
+  return '<div class="pager' + (bare ? ' bare' : '') + '">' +
+    '<span class="pg-info">共 ' + fmtInt(r.total) + ' 条 · 第 ' + r.page + ' / ' + r.pages + ' 页' + span + '</span>' +
+    '<span class="spacer" style="flex:1"></span>' +
+    '<select class="pg-size" data-page-size="' + key + '" aria-label="每页条数">' + opts + '</select>' +
+    '<button class="pg-btn" data-act="page" data-key="' + key + '" data-page="' + (r.page - 1) + '"' +
+      (r.page <= 1 ? ' disabled' : '') + '>上一页</button>' +
+    pageButtonsHtml(key, r) +
+    '<button class="pg-btn" data-act="page" data-key="' + key + '" data-page="' + (r.page + 1) + '"' +
+      (r.page >= r.pages ? ' disabled' : '') + '>下一页</button>' +
+  '</div>';
+}
+
+// 翻页只重绘对应列表，不整页 render——保持滚动位置和右侧详情不变
+function repage(key) {
+  if (key === 'voices') {
+    patch('voicesGrid', voicesGridHtml());
+    patch('voicesPager', pagerHtml('voices', VOICES.length));
+  } else if (key === 'outputs') {
+    patch('outputsTable', outputsTableHtml());
+    patch('outputsPager', pagerHtml('outputs', outputRowsFiltered().length));
+  } else if (key === 'jobs') {
+    patch('jobsList', jobsListHtml());
+    patch('jobsPager', pagerHtml('jobs', JOBS.length));
+  } else if (key === 'cast') {
+    patch('castTable', castTableHtml());
+    patch('castPager', pagerHtml('cast', castRows().length));
+  }
+}
+
 
 function chapterState(book, num) {
   if (book.done.indexOf(num) > -1) return 'done';
@@ -1144,18 +1250,26 @@ function viewJobs() {
     '<div class="spacer"></div><button class="btn btn-primary" data-act="open-modal">新建任务</button></div>' +
     '<div class="job-layout">' +
       '<div class="panel"><div class="panel-head"><span class="panel-title">任务记录</span>' +
-      '<span class="spacer"></span><span style="font-size:10.5px;color:var(--ink-3)">最近 ' + JOBS.length + ' 条</span></div>' +
-      '<div class="job-list" id="jobsList">' + jobsListHtml() + '</div></div>' +
+      '<span class="spacer"></span><span style="font-size:10.5px;color:var(--ink-3)">共 ' + JOBS.length + ' 条</span></div>' +
+      '<div class="job-list" id="jobsList">' + jobsListHtml() + '</div>' +
+      '<div id="jobsPager">' + pagerHtml('jobs', JOBS.length) + '</div></div>' +
       '<div id="jobsDetail">' + jobsDetailHtml() + '</div>' +
     '</div></div>';
 }
 
 function jobsListHtml() {
-  return JOBS.map((j, i) =>
-    '<div class="job-item ' + (i === state.job ? 'on' : '') + '" data-act="pick-job" data-job="' + i + '">' +
-    '<div class="id">' + j.id + '</div>' +
-    '<div class="meta"><i class="dot idle"></i>' + j.book + ' · ' + j.done + '/' + fmtInt(j.targets) + ' 章' +
-    '<span style="margin-left:auto">' + j.started.slice(5, 16) + '</span></div></div>').join('');
+  // 按页渲染，但 data-job 仍是全局下标：state.job 和右侧详情都按全局下标取，
+  // 翻页不能把它们带偏。
+  const r = pageRange('jobs', JOBS.length);
+  const out = [];
+  for (let i = r.start; i < r.end; i++) {
+    const j = JOBS[i];
+    out.push('<div class="job-item ' + (i === state.job ? 'on' : '') + '" data-act="pick-job" data-job="' + i + '">' +
+      '<div class="id">' + j.id + '</div>' +
+      '<div class="meta"><i class="dot idle"></i>' + j.book + ' · ' + j.done + '/' + fmtInt(j.targets) + ' 章' +
+      '<span style="margin-left:auto">' + j.started.slice(5, 16) + '</span></div></div>');
+  }
+  return out.join('');
 }
 
 function jobsDetailHtml() {
@@ -1279,12 +1393,8 @@ async function loadLog(jobId) {
 }
 
 /* ---------------- 音色 ---------------- */
-function viewVoices() {
-  const totalVoices = TOTAL_VOICES || VOICES.length;
-  const male = VOICES.filter(v => v.gender === 'male').length;
-  const female = VOICES.filter(v => v.gender === 'female').length;
-  const measured = VOICES.filter(v => v.f0_measured).length;
-  const cards = VOICES.map(v => {
+function voicesGridHtml() {
+  return pageItems('voices', VOICES).map(v => {
     const isM = v.gender === 'male';
     const a = (v.f0[0] - RANGE.min) / (RANGE.max - RANGE.min) * 100;
     const w = (v.f0[1] - v.f0[0]) / (RANGE.max - RANGE.min) * 100;
@@ -1304,6 +1414,13 @@ function viewVoices() {
       '<span style="font-size:11px;color:var(--ink-3)">试听' + f0Note + '</span>' +
       '</div></div>';
   }).join('');
+}
+
+function viewVoices() {
+  const totalVoices = TOTAL_VOICES || VOICES.length;
+  const male = VOICES.filter(v => v.gender === 'male').length;
+  const female = VOICES.filter(v => v.gender === 'female').length;
+  const measured = VOICES.filter(v => v.f0_measured).length;
 
   return '<div class="page">' +
     '<div class="page-head"><div><h1>音色库</h1><p>VoiceDesign 生成 · 覆盖 60–330 Hz · 全部 ' + totalVoices + ' 个角色</p></div>' +
@@ -1316,69 +1433,162 @@ function viewVoices() {
     '</div>' +
     '<div class="section-title">全部角色<span class="spacer"></span>' +
     '<span style="font-weight:400;color:var(--ink-3);font-size:11px">共 ' + VOICES.length + ' 个</span></div>' +
-    '<div class="voice-grid">' + cards + '</div>' +
+    '<div class="voice-grid" id="voicesGrid">' + voicesGridHtml() + '</div>' +
+    '<div id="voicesPager">' + pagerHtml('voices', VOICES.length, true) + '</div>' +
     '<div class="note info" style="margin-top:12px">区间条是设计目标；「实测」是 build_cast 生成后择优的基频。年轻男声易系统性上漂至女声区，描述必须给具体身份锚点而非形容词。</div>' +
   '</div>';
 }
 
 /* ---------------- 成品 ---------------- */
+// 成品库汇总所有作品，不再只盯 state.book 那一本——
+// outputs/final 下每本书一个目录，book_payload 已经把各自的 files 带回来了。
+function outputRows() {
+  const rows = [];
+  BOOKS.forEach(b => {
+    const durs = b.durations || {};
+    (b.files || []).forEach(f => {
+      rows.push({book: b, num: f.num, name: f.name, size: f.size,
+                 dur: (f.num && durs[f.num]) || null});
+    });
+  });
+  // 没有对应书籍的成品目录（_bgm / _role 之类）也要列出来，否则成品库会漏作品。
+  // 这类没有章节元数据，标题退化成文件名。
+  FINAL_ONLY.forEach(o => {
+    const fake = {id: o.id, titles: {}, durations: {}};
+    (o.files || []).forEach(f => {
+      rows.push({book: fake, num: f.num, name: f.name, size: f.size, dur: null, orphan: true});
+    });
+  });
+  if (!rows.length) {
+    // 服务端没给文件列表时（浏览器直接打开本地文件），退回内置快照，保证界面不空
+    const b = BOOKS[0];
+    if (b) {
+      [[2, 451, 3666189], [3, 447, 3822549], [4, 442, 3769173], [6, 433, 3728349],
+       [8, 432, 3618693], [9, 502, 4371573], [10, 446, 3689301], [11, 456, 3827853],
+       [12, 465, 3902421], [13, 453, 3849029], [14, 461, 3891669], [15, 492, 4237005],
+       [16, 461, 3938661], [17, 460, 3809973], [18, 461, 3902013], [19, 453, 3862701]
+      ].forEach(r => rows.push({
+        book: b, num: r[0],
+        name: 'chapter' + String(r[0]).padStart(3, '0') + '.mp3',
+        size: r[2], dur: r[1]
+      }));
+    }
+  }
+  return rows;
+}
+
+function outputRowsFiltered() {
+  const all = outputRows();
+  const cur = state.outBook || 'all';
+  if (cur === 'all') return all;
+  return all.filter(r => r.book.id === cur);
+}
+
+// 全部作品 id（含没有书籍的变体目录），BOOKS 在前、变体在后
+function outputWorks() {
+  const ids = [];
+  const seen = {};
+  outputRows().forEach(r => {
+    if (!seen[r.book.id]) { seen[r.book.id] = 1; ids.push(r.book.id); }
+  });
+  return ids;
+}
+
+function outputsChipsHtml() {
+  const all = outputRows();
+  const counts = {};
+  all.forEach(r => { counts[r.book.id] = (counts[r.book.id] || 0) + 1; });
+  const cur = state.outBook || 'all';
+  let h = '<button class="chip' + (cur === 'all' ? ' on' : '') +
+    '" data-act="out-book" data-book="all">全部作品<span class="n">' + all.length + '</span></button>';
+  outputWorks().forEach(id => {
+    h += '<button class="chip' + (cur === id ? ' on' : '') +
+      '" data-act="out-book" data-book="' + escAttr(id) + '">《' + escAttr(id) +
+      '》<span class="n">' + counts[id] + '</span></button>';
+  });
+  return h;
+}
+
+function outputsMetricsHtml() {
+  const rows = outputRowsFiltered();
+  const totalDur = rows.reduce((a, r) => a + (r.dur || 0), 0);
+  const books = {};
+  rows.forEach(r => { books[r.book.id] = 1; });
+  const nBooks = Object.keys(books).length;
+  return '<div class="metrics" style="grid-template-columns:repeat(4,1fr)">' +
+    metric('成品文件', String(rows.length), nBooks + ' 部作品') +
+    metric('总时长', totalDur ? durSum(totalDur) : '—', '已出片章节合计') +
+    metric('平均每章', totalDur && rows.length ? mmss(totalDur / rows.length) : '—', '按成品统计') +
+    metric('响度标准', '-16 LUFS', '全片一致') +
+  '</div>';
+}
+
+function outputsTableHtml() {
+  const rows = pageItems('outputs', outputRowsFiltered());
+  if (!rows.length) {
+    return '<div class="note" style="margin:12px 15px">这个筛选下没有成品。</div>';
+  }
+  const trs = rows.map(r => {
+    const label = r.num ? String(r.num).padStart(3, '0') : '—';
+    // 变体目录没有章节元数据，标题直接用文件名，别显示成空的「第N 章」
+    const title = r.orphan ? r.name : (r.num ? titleOf(r.book, r.num) : r.name);
+    // data-book 必须带上：现在一行可能来自任意一本书，不能再靠 state.book 猜
+    return '<tr data-act="play-file" data-book="' + escAttr(r.book.id) + '" data-name="' + escAttr(r.name) + '">' +
+      '<td class="cn">' + label + '</td>' +
+      '<td class="title">' + escAttr(title) + '</td>' +
+      '<td style="width:132px"><span class="badge mute">' + escAttr(r.book.id) + '</span></td>' +
+      '<td class="r">' + (r.dur ? mmss(r.dur) : '—') + '</td>' +
+      '<td class="r">' + fmtSize(r.size) + '</td>' +
+      '<td><span class="badge ok">-16 LUFS</span></td>' +
+      '<td class="r"><button class="play-btn" data-act="play-file" data-book="' + escAttr(r.book.id) +
+      '" data-name="' + escAttr(r.name) + '">' +
+      '<svg viewBox="0 0 10 10"><path d="M2 1l6 4-6 4z"/></svg></button></td></tr>';
+  }).join('');
+  return '<table class="table"><thead><tr><th style="width:64px">章节</th><th>标题</th>' +
+    '<th style="width:132px">作品</th>' +
+    '<th class="r" style="width:74px">时长</th><th class="r" style="width:74px">大小</th>' +
+    '<th style="width:104px">响度</th><th class="r" style="width:56px"></th></tr></thead>' +
+    '<tbody>' + trs + '</tbody></table>';
+}
+
+// 打包是按作品走的：选中某个只给那一个，全部作品时每个各一个按钮
+function outputsExportHtml() {
+  const cur = state.outBook || 'all';
+  if (cur !== 'all') {
+    return '<button class="btn btn-primary" data-act="export-zip" data-book="' + escAttr(cur) +
+      '">打包《' + escAttr(cur) + '》</button>';
+  }
+  const ids = outputWorks();
+  if (ids.length <= 1) {
+    const id = ids[0] || (BOOKS[0] && BOOKS[0].id) || '';
+    return id ? '<button class="btn btn-primary" data-act="export-zip" data-book="' + escAttr(id) +
+      '">打包下载</button>' : '';
+  }
+  return ids.map(id => '<button class="btn" data-act="export-zip" data-book="' + escAttr(id) +
+    '">打包《' + escAttr(id) + '》</button>').join('');
+}
+
 function viewOutputs() {
-  if (!BOOKS.length) {
+  if (!outputRows().length) {
     return '<div class="page">' +
       '<div class="page-head"><div><h1>成品库</h1>' +
       '<p>响度标准化 -16 LUFS · 点任意一行试听</p></div></div>' +
       emptyBooks('还没有成品。跑完至少一章后，mp3 会出现在 outputs\\final\\&lt;书名&gt;\\ 并在下面列出。') +
       '</div>';
   }
-  const b = BOOKS.find(x => x.id === state.book) || BOOKS[0];
-  const files = (b.files || []).slice();
-  const durs = b.durations || {};
-
-  // 服务端没给文件列表时（浏览器直接打开本地文件），退回内置快照，保证界面不空
-  const fallback = [
-    [2, 451, 3666189], [3, 447, 3822549], [4, 442, 3769173], [6, 433, 3728349],
-    [8, 432, 3618693], [9, 502, 4371573], [10, 446, 3689301], [11, 456, 3827853],
-    [12, 465, 3902421], [13, 453, 3849029], [14, 461, 3891669], [15, 492, 4237005],
-    [16, 461, 3938661], [17, 460, 3809973], [18, 461, 3902013], [19, 453, 3862701]
-  ];
-
-  const rows = files.length
-    ? files.map(f => ({num: f.num, name: f.name, size: f.size, dur: (f.num && durs[f.num]) || null}))
-    : fallback.map(r => ({
-        num: r[0], name: 'chapter' + String(r[0]).padStart(3, '0') + '.mp3',
-        size: r[2], dur: r[1]
-      }));
-
-  const totalDur = rows.reduce((a, r) => a + (r.dur || 0), 0);
-
-  const trs = rows.map(r => {
-    const label = r.num ? String(r.num).padStart(3, '0') : '—';
-    const title = r.num ? titleOf(b, r.num) : r.name;
-    return '<tr data-act="play-file" data-name="' + r.name + '">' +
-      '<td class="cn">' + label + '</td>' +
-      '<td class="title">' + title + '</td>' +
-      '<td class="r">' + (r.dur ? mmss(r.dur) : '—') + '</td>' +
-      '<td class="r">' + fmtSize(r.size) + '</td>' +
-      '<td><span class="badge ok">-16 LUFS</span></td>' +
-      '<td class="r"><button class="play-btn" data-act="play-file" data-name="' + r.name + '">' +
-      '<svg viewBox="0 0 10 10"><path d="M2 1l6 4-6 4z"/></svg></button></td></tr>';
-  }).join('');
+  const rows = outputRowsFiltered();
 
   return '<div class="page" style="padding-bottom:56px">' +
-    '<div class="page-head"><div><h1>成品库</h1><p>响度标准化 -16 LUFS · 点任意一行试听</p></div>' +
-    '<div class="spacer"></div><button class="btn btn-primary" data-act="export-zip">打包下载</button></div>' +
-    '<div class="metrics" style="grid-template-columns:repeat(4,1fr)">' +
-      metric('成品文件', String(rows.length), '《' + b.id + '》') +
-      metric('总时长', totalDur ? durSum(totalDur) : '—', '已出片章节合计') +
-      metric('平均每章', totalDur && rows.length ? mmss(totalDur / rows.length) : '—', '按成品统计') +
-      metric('响度标准', '-16 LUFS', '全片一致') +
-    '</div>' +
-    '<div class="panel"><div class="panel-head"><span class="panel-title">《' + b.id + '》</span>' +
-    '<span class="spacer"></span><span style="font-size:10.5px;color:var(--ink-3)">outputs/final/' + b.id + '</span></div>' +
-    '<table class="table"><thead><tr><th style="width:64px">章节</th><th>标题</th>' +
-    '<th class="r" style="width:74px">时长</th><th class="r" style="width:74px">大小</th>' +
-    '<th style="width:104px">响度</th><th class="r" style="width:56px"></th></tr></thead>' +
-    '<tbody>' + trs + '</tbody></table></div></div>';
+    '<div class="page-head"><div><h1>成品库</h1>' +
+    '<p>响度标准化 -16 LUFS · 共 ' + outputRows().length + ' 个成品 · 点任意一行试听</p></div>' +
+    '<div class="spacer"></div><span id="outputsExport" style="display:inline-flex;gap:8px">' +
+    outputsExportHtml() + '</span></div>' +
+    '<div id="outputsMetrics">' + outputsMetricsHtml() + '</div>' +
+    '<div class="panel"><div class="chap-toolbar"><span id="outputsChips">' + outputsChipsHtml() + '</span>' +
+    '<span class="spacer" style="flex:1"></span>' +
+    '<span style="font-size:10.5px;color:var(--ink-3)">outputs/final/&lt;书名&gt;/</span></div>' +
+    '<div id="outputsTable">' + outputsTableHtml() + '</div>' +
+    '<div id="outputsPager">' + pagerHtml('outputs', rows.length) + '</div></div></div>';
 }
 
 /* ---------------- 设置 ---------------- */
@@ -1668,7 +1878,8 @@ function castBannersHtml() {
 }
 
 function castTableHtml() {
-  const rows = castRows();
+  const all = castRows();
+  const rows = pageItems('cast', all);
   const trs = rows.length ? rows.map(c =>
     '<tr data-act="cast-pick" data-name="' + escAttr(c.name) + '"' +
     (c.name === CAST_SEL ? ' style="background:var(--surface-2)"' : '') + '>' +
@@ -1682,6 +1893,13 @@ function castTableHtml() {
   return '<table class="table"><thead><tr><th>人物</th><th class="r" style="width:70px">台词</th>' +
     '<th style="width:118px">音色</th><th style="width:66px">确认</th></tr></thead>' +
     '<tbody>' + trs + '</tbody></table>';
+}
+
+// 表格和分页控件要一起重绘，否则页码会和列表对不上
+function patchCast(reset) {
+  if (reset) resetPage('cast');
+  patch('castTable', castTableHtml());
+  patch('castPager', pagerHtml('cast', castRows().length));
 }
 
 function viewCast() {
@@ -1711,7 +1929,8 @@ function viewCast() {
         '<input class="input" id="castQ" value="' + escAttr(CAST_Q) + '" placeholder="搜索人物" ' +
         'style="width:150px;height:28px">' +
       '</div>' +
-      '<div style="max-height:calc(100vh - 380px);overflow:auto" id="castTable">' + castTableHtml() + '</div></div>' +
+      '<div style="max-height:calc(100vh - 380px);overflow:auto" id="castTable">' + castTableHtml() + '</div>' +
+      '<div id="castPager">' + pagerHtml('cast', castRows().length) + '</div></div>' +
       '<div id="castDetail">' + castDetail() + '</div>' +
     '</div></div>';
 }
@@ -2111,6 +2330,14 @@ document.addEventListener('click', (e) => {
 
   if (act === 'goto') { goto(el.dataset.view); return; }
 
+  if (act === 'page') {
+    const key = el.dataset.key;
+    if (!key) return;
+    pageState(key).page = Number(el.dataset.page) || 1;
+    repage(key);
+    return;
+  }
+
   if (act === 'pick-book') {
     state.book = el.dataset.book;
     state.filter = 'all';
@@ -2398,18 +2625,19 @@ document.addEventListener('click', (e) => {
   if (act === 'cast-book') {
     state.book = el.dataset.book;
     CAST_SEL = null;
+    resetPage('cast');
     loadCast(state.book).then(() => { if (state.view === 'cast') render(); });
     return;
   }
   if (act === 'cast-filter') {
     CAST_FILTER = el.dataset.k;
     patch('castChips', castChipsHtml());
-    patch('castTable', castTableHtml());
+    patchCast(true);
     return;
   }
   if (act === 'cast-pick') {
     CAST_SEL = el.dataset.name;
-    patch('castTable', castTableHtml());
+    patchCast(false);
     patch('castDetail', castDetail());
     return;
   }
@@ -2509,7 +2737,11 @@ document.addEventListener('click', (e) => {
 
   if (act === 'play-file') {
     const name = el.dataset.name || '';
-    const b = BOOKS.find(x => x.id === state.book) || BOOKS[0];
+    // 行上带书名就用行上的；没有再退回当前书（老数据/其它入口）
+    const bid = el.dataset.book;
+    let b = bid ? (BOOKS.find(x => x.id === bid) || FINAL_ONLY.find(x => x.id === bid)) : null;
+    if (!b) b = BOOKS.find(x => x.id === state.book) || BOOKS[0];
+    if (!b) b = {id: bid || '', titles: {}};
     const src = LIVE ? ('/files/' + encodeURIComponent(b.id) + '/' + encodeURIComponent(name)) : '';
     const m = name.match(/(\d+)/);
     const num = m ? parseInt(m[1], 10) : null;
@@ -2530,12 +2762,24 @@ document.addEventListener('click', (e) => {
     return;
   }
 
+  if (act === 'out-book') {
+    state.outBook = el.dataset.book || 'all';
+    resetPage('outputs');
+    patch('outputsChips', outputsChipsHtml());
+    patch('outputsMetrics', outputsMetricsHtml());
+    patch('outputsTable', outputsTableHtml());
+    patch('outputsPager', pagerHtml('outputs', outputRowsFiltered().length));
+    patch('outputsExport', outputsExportHtml());
+    return;
+  }
+
   if (act === 'export-zip') {
-    const b = BOOKS.find(x => x.id === state.book) || BOOKS[0];
-    if (!b) return;
+    // 作品名可能来自 BOOKS，也可能来自没有书籍的变体目录；两者都是 FINAL_DIR 下的目录名
+    const bid = el.dataset.book || state.book || (BOOKS[0] && BOOKS[0].id);
+    if (!bid) return;
     if (!LIVE) { toast('需要先启动 Web 服务'); return; }
-    toast('正在打包《' + b.id + '》，文件较大请稍候');
-    window.location.href = '/api/export?book=' + encodeURIComponent(b.id);
+    toast('正在打包《' + bid + '》，文件较大请稍候');
+    window.location.href = '/api/export?book=' + encodeURIComponent(bid);
     return;
   }
 
@@ -2635,6 +2879,7 @@ let LLM_DRAFT = null;   // 设置页正在编辑但未保存的值（避免测�
 let LLM_TEST = null;    // 最近一次连接测试的结果
 let ALERTS = null;      // /api/alerts 的快照（配置 + 历史）
 let TOTAL_VOICES = 54;  // cast.json 的音色总数（VOICES 全量载入，不再截断）
+let FINAL_ONLY = [];    // outputs/final 下没有对应书籍的成品目录（_bgm / _role 等变体）
 let MODELS = null;      // 三个模型权重的检测结果
 let MODEL_ENDPOINT = '';// 当前下载走的源
 let MODEL_TIMER = null; // 下载中的轮询定时器
@@ -2662,6 +2907,7 @@ function applyState(d) {
     }));
   }
   META = d.meta || {};
+  FINAL_ONLY = Array.isArray(d.finalOnly) ? d.finalOnly : [];
   LIVE = true;
   if (BOOKS.length && !BOOKS.some(b => b.id === state.book)) state.book = BOOKS[0].id;
   state.job = Math.min(state.job, Math.max(JOBS.length - 1, 0));
@@ -2685,7 +2931,19 @@ document.addEventListener('input', (e) => {
   if (!e.target || e.target.id !== 'castQ') return;
   CAST_Q = e.target.value;
   // 只刷新表格，搜索框本身不动 → 焦点和光标自然保留，不再需要 setSelectionRange 补丁
-  patch('castTable', castTableHtml());
+  patchCast(true);
+});
+
+// 每页条数是全局偏好：改一次，所有列表统一生效，并各自回到第 1 页
+document.addEventListener('change', (e) => {
+  const t = e.target;
+  if (!t || !t.dataset || !t.dataset.pageSize) return;
+  const size = Number(t.value);
+  if (PAGE_SIZES.indexOf(size) < 0) return;
+  DEFAULT_PAGE_SIZE = size;
+  try { localStorage.setItem('b2a.pageSize', String(size)); } catch (err) { /* 忽略 */ }
+  Object.keys(PAGER).forEach(k => { PAGER[k].size = size; PAGER[k].page = 1; });
+  repage(t.dataset.pageSize);
 });
 
 async function boot() {
