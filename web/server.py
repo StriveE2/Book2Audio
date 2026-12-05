@@ -790,6 +790,41 @@ def parse_multipart(body, boundary):
     return parts
 
 
+_WIN_RC_HINT = {
+    2: "找不到文件（ERROR_FILE_NOT_FOUND）。",
+    3: "找不到路径（ERROR_PATH_NOT_FOUND）。",
+    5: "系统拒绝访问（ERROR_ACCESS_DENIED）。常见原因：杀毒软件拦截、文件被占用、"
+       "解释器所在目录无执行权限。",
+}
+
+
+def _parse_failure(proc):
+    """把 parse_novel 的失败整理成可诊断的报错。
+
+    旧版只取 stderr/stdout 末 4 行，子进程在解释器层面就没起来时（两侧输出都为空）
+    报错是「解析失败：」后面一片空白，排查必须临时插桩。这里把退出码、解释器路径、
+    两侧输出和已知退出码的含义都带上，失败当下就能定位。
+    """
+    rc = proc.returncode
+    err = (proc.stderr or "").strip()
+    out = (proc.stdout or "").strip()
+    lines = ["解析失败（退出码 %r，解释器 %s）" % (rc, sys.executable)]
+    hint = _WIN_RC_HINT.get(rc)
+    if hint:
+        lines.append("提示：" + hint)
+    if not err and not out:
+        lines.append("子进程没有任何输出：解释器未正常启动，不是脚本逻辑问题。")
+    if err:
+        lines.append("stderr 末尾：")
+        lines.extend(err.splitlines()[-6:])
+    if out:
+        lines.append("stdout 末尾：")
+        lines.extend(out.splitlines()[-4:])
+    msg = "\n".join(lines)
+    log("导入解析失败：" + msg.replace("\n", " | "))
+    return msg
+
+
 def import_book(filename, payload, want_name=None):
     """把上传的书落盘，再调 parse_novel 分章。返回 (ok, message, info)。"""
     if not payload:
@@ -820,8 +855,7 @@ def import_book(filename, payload, want_name=None):
             capture_output=True, text=True, encoding="utf-8",
             errors="replace", timeout=900, cwd=ROOT)
         if proc.returncode != 0:
-            tail = (proc.stderr or proc.stdout or "").strip().splitlines()[-4:]
-            return False, "解析失败：\n" + "\n".join(tail), None
+            return False, _parse_failure(proc), None
 
         chapters = M.load_json(os.path.join(target, "chapters.json"), []) or []
         chars = M.load_json(os.path.join(target, "characters.json"), []) or []
