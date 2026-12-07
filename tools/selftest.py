@@ -456,6 +456,22 @@ def group_delete():
         back = json.load(io.open(probe_json, encoding="utf-8"))
         rec("条目级删除可恢复", ok and len(back.get("voices") or []) == 2, msg, "删除")
         D.trash_purge(eid)
+
+        # 清空回收站：按 ids 只清自检自己造的那条，不能碰用户自己的条目
+        probe3 = os.path.join(tmp_dir, "probe3.txt")
+        io.open(probe3, "w", encoding="utf-8").write("x")
+        D.apply_actions([D.move_action(probe3)], "trash", "selftest", "自检待清空")
+        eid3 = next((e.get("id") for e in D.trash_list()
+                     if e.get("label") == "自检待清空"), None)
+        st, _, d = http("/api/trash/empty", "POST", {"ids": [eid3]})
+        left = [e.get("id") for e in D.trash_list()]
+        rec("POST /api/trash/empty 按条目清空",
+            st == 200 and d.get("ok") and eid3 not in left,
+            d.get("message"), "删除")
+
+        st, _, d = http("/api/trash/empty", "POST", {"ids": "不是数组"})
+        rec("POST /api/trash/empty ids 类型错 → 拒绝",
+            st == 400 and not d.get("ok"), d.get("error"), "删除")
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
 

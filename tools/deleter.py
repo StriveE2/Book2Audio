@@ -214,6 +214,28 @@ def trash_purge(entry_id):
     return True, "已彻底删除", None
 
 
+def trash_purge_all(ids=None):
+    """清空回收站。
+
+    ids 给了就只清这几条（自检里用这个，避免清掉用户自己的东西）；
+    不给就整个清空。返回清掉的条目数。
+    """
+    if not os.path.isdir(TRASH_DIR):
+        return 0
+    if ids is None:
+        names = list(os.listdir(TRASH_DIR))
+    else:
+        names = [os.path.basename(str(i)) for i in ids]
+    n = 0
+    for name in names:
+        p = os.path.join(TRASH_DIR, name)
+        if not os.path.isdir(p):
+            continue
+        shutil.rmtree(p, ignore_errors=True)
+        n += 1
+    return n
+
+
 # ------------------------------------------------------------------ 打开文件夹
 
 def open_folder(rel):

@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import shutil
+import sys
 import urllib.request
 
 BASE = "http://127.0.0.1:8765"
@@ -180,11 +181,21 @@ def main():
         do_restore(eid)
         check("删任务：恢复后一致", os.path.exists(jpath) and sha(jpath) == before)
 
-    # ---------- 回收站清空 ----------
-    trash = http("/api/trash").get("entries") or []
-    for e in trash:
-        http("/api/trash/purge", "POST", {"id": e.get("id")})
-    check("回收站已清空", not (http("/api/trash").get("entries") or []))
+    # ---------- 回收站清空（走接口全清，和设置页的按钮同一条路径）----------
+    # 造一条临时条目来验证，不能拿真实数据试——清空是不可恢复的
+    sys.path.insert(0, os.path.join(ROOT, "tools"))
+    import deleter as D
+    probe_dir = os.path.join(ROOT, "outputs", "_e2e_probe")
+    os.makedirs(probe_dir, exist_ok=True)
+    probe = os.path.join(probe_dir, "x.txt")
+    with open(probe, "w", encoding="utf-8") as fh:
+        fh.write("x")
+    D.apply_actions([D.move_action(probe)], "trash", "e2e", "全清测试条目")
+    r = http("/api/trash/empty", "POST", {})
+    check("清空回收站",
+          bool(r.get("ok")) and not (http("/api/trash").get("entries") or []),
+          r.get("message"))
+    shutil.rmtree(probe_dir, ignore_errors=True)
 
     print("\n端到端：%d 项失败" % len(fails))
     for f in fails:

@@ -1806,6 +1806,16 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"ok": True, "message": msg} if ok
                            else {"ok": False, "error": msg})
                 return
+            if path == "/api/trash/empty":
+                # ids 给了就只清这几条，不给就整个清空
+                ids = body.get("ids")
+                if ids is not None and not isinstance(ids, list):
+                    self._json({"ok": False, "error": "ids 必须是数组"}, 400)
+                    return
+                n = D.trash_purge_all(ids)
+                self._json({"ok": True, "message": "已清空回收站（%d 项）" % n,
+                            "info": {"purged": n}})
+                return
             if path == "/api/open-folder":
                 ok, msg, info = handle_open_folder(body)
                 self._json({"ok": True, "message": msg, "info": info or {}} if ok

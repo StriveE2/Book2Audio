@@ -1103,6 +1103,16 @@ async function trashPurge(id) {
   await reloadAll();
 }
 
+// 清空回收站：一次清掉所有条目，不能恢复
+async function trashEmpty() {
+  if (!TRASH.length) { toast('回收站已经是空的'); return; }
+  if (!window.confirm('清空回收站里的 ' + TRASH.length + ' 项？\n\n' +
+                      '清空后无法恢复，只能重新导入或重新生成。')) return;
+  const r = await postJSON('/api/trash/empty', {});
+  toast(r.ok ? r.message : (r.error || '清空失败'));
+  await reloadAll();
+}
+
 // 页头统一的刷新按钮
 function reloadBtn() {
   return '<button class="btn btn-sm" data-act="reload" title="重新读取服务端数据">' +
@@ -2294,11 +2304,15 @@ function viewSettings() {
           ? '<span class="badge warn">' + TRASH.length + ' 项</span>'
           : '<span class="badge mute">空</span>') +
         '<span class="spacer"></span>' +
+        (TRASH.length
+          ? '<button class="btn btn-sm btn-danger" data-act="trash-empty">清空回收站</button>'
+          : '') +
         '<button class="btn btn-sm btn-ghost" data-act="open-folder" data-kind="trash" data-name="">打开目录</button>' +
         '<button class="btn btn-sm btn-ghost" data-act="reload">刷新</button></div>' +
       '<div class="panel-body">' +
         '<div class="note" style="margin-bottom:12px">删除时选「移到回收站」的东西会先放到这儿，' +
-        '可以恢复；确认不要了再「彻底删除」。彻底删除不可找回。</div>' +
+        '可以恢复；确认不要了再「彻底删除」，或者一次「清空回收站」。' +
+        '彻底删除和清空都不可找回。</div>' +
         trashListHtml() +
       '</div>' +
     '</div>' +
@@ -2895,6 +2909,10 @@ document.addEventListener('click', (e) => {
   }
   if (act === 'trash-purge') {
     trashPurge(el.dataset.id || '');
+    return;
+  }
+  if (act === 'trash-empty') {
+    trashEmpty();
     return;
   }
   if (act === 'open-folder') {

@@ -135,8 +135,12 @@ function check(name, ok, detail) {
   const cast = S.viewCast ? S.viewCast() : '';
   check('选角页有清除音色入口', cast.indexOf('data-act="del-cast"') > -1);
 
+  // 回收站有内容时才显示「清空回收站」按钮，先塞一条再渲染
+  vm.runInContext('TRASH = [{id:"t1",label:"测试条目",created:"2026-12-07 10:00:00",' +
+                  'kind:"book",items:[{rel:"data/books/x",op:"move"}]}]', sandbox);
   const settings = S.viewSettings ? S.viewSettings() : '';
   check('设置页有回收站区块', settings.indexOf('回收站') > -1);
+  check('设置页有清空回收站入口', settings.indexOf('data-act="trash-empty"') > -1);
 
   const del = S.delIntent ? S.delIntent('book', '测试书') : null;
   check('删除意图带明细节清单', !!(del && del.items && del.items.length));
