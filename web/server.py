@@ -1638,6 +1638,48 @@ def reset_preview():
     }
 
 
+def preflight(book):
+    """开始任务前的检查清单。
+
+    任务会连着跑标注→合成，缺一样就白跑一遍：
+    - 没有分章数据：任务没法开始
+    - 没有人物解析：标注只能靠猜，整章台词可能标错
+    - 没有音色：标注能跑，合成必然失败（角色未在 cast.json 里定义）
+    前两条卡住，后两条只警告——让用户自己决定要不要先补。
+    """
+    name = safe_book_name(book or "")
+    items = []
+
+    chapters = M.load_json(os.path.join(BOOKS_DIR, name, "chapters.json"), []) or []
+    items.append({"key": "chapters", "label": "书稿与分章", "ok": bool(chapters),
+                  "detail": ("%d 章" % len(chapters)) if chapters else "没有分章数据，先导入书稿",
+                  "block": True})
+
+    chars = M.load_json(os.path.join(BOOKS_DIR, name, "characters.json"), []) or []
+    roles = [c.get("name") for c in chars if isinstance(c, dict) and c.get("name")]
+    items.append({"key": "characters", "label": "人物解析", "ok": len(roles) >= 2,
+                  "detail": ("%d 个角色" % len(roles)) if roles else "还没解析人物，标注质量会差",
+                  "block": True})
+
+    cast = M.load_json(CAST_FILE, {}) or {}
+    specs = {v.get("role") for v in (cast.get("voices") or []) if isinstance(v, dict)}
+    missing = [r for r in roles if r not in specs]
+    items.append({"key": "voices", "label": "角色音色", "ok": not missing,
+                  "detail": "全部已设计" if not missing else
+                            ("缺 %d 个：%s" % (len(missing), "、".join(missing[:5])))
+                            if roles else "没有人物，无法判断",
+                  "block": False})
+
+    sdir = os.path.join(P.SCRIPTS_DIR, name)
+    done = len([f for f in os.listdir(sdir) if f.endswith(".txt")]) if os.path.isdir(sdir) else 0
+    items.append({"key": "scripts", "label": "标注剧本", "ok": done > 0,
+                  "detail": ("%d 章已标注" % done) if done else "还没标注，任务会先标注",
+                  "block": False})
+
+    return {"book": name, "items": items,
+            "blocked": any(i["block"] and not i["ok"] for i in items),
+            "warnings": [i for i in items if not i["ok"] and not i["block"]]}
+
 def handle_reset(body):
     """清除所有数据，回到初始状态。
 
@@ -2117,6 +2159,12 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if path.startswith("/api/reset/preview"):
                 self._json({"ok": True, "preview": reset_preview()})
+                return
+            if path.startswith("/api/preflight"):
+                q = urlparse(self.path).query
+                params = dict(p.split("=", 1) for p in q.split("&") if "=" in p)
+                self._json({"ok": True,
+                            "preflight": preflight(unquote(params.get("book", "")))})
                 return
             if path.startswith("/api/trash"):
                 # 顺手清掉超过保留期的条目，回收站不能无限涨

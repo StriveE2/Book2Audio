@@ -650,6 +650,7 @@ input[type=range]::-webkit-slider-thumb{
           <option>远行记</option>
         </select>
       </div>
+      <div class="field" id="pfBox"></div>
       <div class="field">
         <label>章节范围</label>
         <input class="input" id="mRange" placeholder="留空 = 所有未完成章节" value="2-30" />
@@ -3527,12 +3528,43 @@ document.addEventListener('keydown', (e) => {
 });
 
 // 弹窗内交互
+/* 开始任务前的检查：缺人物/缺音色要在点「开始」之前就看出来，
+   而不是跑到合成阶段才发现角色没有音色。 */
+async function loadPreflight() {
+  const box = $("pfBox");
+  if (!box) return;
+  const book = $("mBook").value;
+  if (!book) { box.innerHTML = ""; return; }
+  box.innerHTML = "<div style=\"font-size:11.5px;color:var(--ink-3)\">检查前置数据…</div>";
+  let p = {};
+  try {
+    const r = await fetch("/api/preflight?book=" + encodeURIComponent(book), {cache: "no-store"});
+    if (r.ok) p = ((await r.json()).preflight) || {};
+  } catch (e) { box.innerHTML = ""; return; }
+  const items = p.items || [];
+  box.innerHTML = "<div class=\"del-list\">" +
+    items.map(i => "<div style=\"display:flex;gap:8px;padding:2px 0\">" +
+      "<span style=\"flex:none;width:14px\">" + (i.ok ? "✓" : (i.block ? "✕" : "!")) + "</span>" +
+      "<span style=\"color:" + (i.ok ? "var(--ink-3)" : (i.block ? "var(--err)" : "#a86800")) + "\">" +
+      escAttr(i.label) + "：" + escAttr(i.detail) + "</span></div>").join("") +
+    "</div>" +
+    (p.blocked
+      ? "<div class=\"note\" style=\"margin-top:9px;border-color:#f0cfcb;background:var(--err-bg);color:var(--err)\">先补齐打 ✕ 的项，否则任务跑不起来。</div>"
+      : ((p.warnings || []).length
+        ? "<div class=\"note\" style=\"margin-top:9px;border-color:#f2e0b8;background:#fdf7e8;color:#8a6100\">打 ! 的不影响开始，但音色缺失会让合成阶段失败——建议先去音色库补齐再跑。</div>"
+        : ""));
+  const btn = document.querySelector("[data-act=\"submit-job\"]");
+  if (btn) btn.disabled = !!p.blocked;
+}
+
 function syncModalBooks() {
   const sel = $('mBook');
   const cur = sel.value;
   sel.innerHTML = BOOKS.map(b => '<option>' + b.id + '</option>').join('');
   if (BOOKS.some(b => b.id === cur)) sel.value = cur;
   updateRangeHint();
+  loadPreflight();
+  sel.onchange = loadPreflight;
 }
 
 function updateRangeHint() {
