@@ -156,6 +156,11 @@ function check(name, ok, detail) {
   check('成品库有整本删除入口', outsOne.indexOf('data-act="del-output-book"') > -1,
         firstWork || '没有作品');
 
+  // 选角页的角色详情只在选中某个角色时渲染，先选中第一个
+  const firstChar = vm.runInContext('CAST && CAST.characters && CAST.characters.length ? CAST.characters[0].name : ""', sandbox);
+  if (firstChar) {
+    vm.runInContext('CAST_SEL = ' + JSON.stringify(firstChar), sandbox);
+  }
   const cast = S.viewCast ? S.viewCast() : '';
   check('选角页有清除音色入口', cast.indexOf('data-act="del-cast"') > -1);
   check('音色库有克隆音色入口', voices.indexOf('data-act="open-clone"') > -1);

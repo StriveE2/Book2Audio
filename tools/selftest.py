@@ -114,6 +114,15 @@ def make_fixture():
     io.open(os.path.join(adir, "chapter002.srt"), "w", encoding="utf-8").write(
         "1\n00:00:00,000 --> 00:00:01,000\n自检\n")
 
+    # 一个假任务记录：任务页的删除按钮要有任务才渲染得出来
+    os.makedirs(P.JOBS_DIR, exist_ok=True)
+    with io.open(os.path.join(P.JOBS_DIR, "__fixture_job__.json"), "w", encoding="utf-8") as fh:
+        json.dump({"job_id": "__fixture_job__", "book": FIXTURE_BOOK, "pid": 0,
+                   "started": "2026-12-07 00:00:00", "status": "finished",
+                   "mode": "full", "log": "", "tempo": None, "force": False,
+                   "range": {"from": None, "to": None, "only": [1]}},
+                  fh, ensure_ascii=False)
+
     # 这个角色已经生成了音色——选角页的「清除音色」按钮只在有音色文件时才出现
     cdir = os.path.join(P.CAST_OUT, FIXTURE_BOOK)
     os.makedirs(cdir, exist_ok=True)
@@ -128,6 +137,10 @@ def remove_fixture():
               os.path.join(P.FINAL_DIR, FIXTURE_BOOK),
               os.path.join(P.AUDIOBOOK_DIR, FIXTURE_BOOK),
               os.path.join(P.CAST_OUT, FIXTURE_BOOK)):
+        try:
+            os.remove(os.path.join(P.JOBS_DIR, "__fixture_job__.json"))
+        except OSError:
+            pass
         shutil.rmtree(p, ignore_errors=True)
 
 

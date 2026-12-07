@@ -746,7 +746,7 @@ input[type=range]::-webkit-slider-thumb{
       <ul class="del-list" id="resetItems"></ul>
       <label class="del-opt" style="margin-top:11px">
         <input type="checkbox" id="resetSpecs">
-        <span>连<b>音色规格</b>一起清（data\cast.json 里的角色设计，勾了就没了）</span>
+        <span><b>保留</b>音色规格（角色的设计，删了要重新设计；不勾=连规格一起清）</span>
       </label>
     </div>
     <div class="modal-foot">
@@ -1300,6 +1300,7 @@ const RESET_ROWS = [
   ['jobs', '任务记录', '条'],
   ['logs', '运行日志与告警', '个'],
   ['trash', '回收站里的内容', '项'],
+  ['specs', '音色规格（角色设计）', '个'],
 ];
 
 async function openReset() {
@@ -1316,7 +1317,7 @@ async function openReset() {
 }
 async function doReset() {
   const flag = $('resetSpecs');
-  const withSpecs = !!(flag && flag.checked);
+  const withSpecs = !(flag && flag.checked);   // 勾了=保留规格，不勾=连规格一起清
   $('resetMask').classList.remove('on');
   const r = await postJSON('/api/reset', {with_specs: withSpecs});
   if (!r.ok) { toast(r.error || '清除失败'); return; }
@@ -1480,15 +1481,20 @@ function viewOverview() {
       '<span style="font-size:10.5px;color:var(--ink-3)">RTX 4060 Ti 实测</span></div>' +
       '<div class="panel-body">' +
         '<div class="phase-list">' +
-        phase('标注', 82, '50 秒') + phase('音色', 100, '一次性') + phase('合成', 96, '13 分') + phase('后期', 99, '1 分') +
+        phase("标注", 82, "50 秒") + phase("音色", 100, "一次性") + phase("合成", 96, "13 分") + phase("后期", 99, "1 分") +
         '</div>' +
         '<div class="divider" style="margin:13px 0 10px"></div>' +
         '<div class="kv"><span class="k">单章合计</span><span class="v">约 15 分钟</span></div>' +
-        '<div class="kv"><span class="k">《归途灯火》全书</span><span class="v">约 96 小时</span></div>' +
-        '<div class="kv"><span class="k">《旧朝风云》全书</span><span class="v">约 350 小时</span></div>' +
+        // 全书耗时按当前书目实时算：书都删了，写死的估算就是过期信息
+        (BOOKS.length
+          ? BOOKS.map(b => {
+              const n = (b.chapters || []).length;
+              return '<div class="kv"><span class="k">《' + escAttr(b.id) + '》全书</span>' +
+                     '<span class="v">' + (n ? "约 " + Math.round(n * 15 / 60) + " 小时" : "待分章") + '</span></div>';
+            }).join("")
+          : '<div class="kv"><span class="k">全书耗时</span><span class="v">导入书籍后自动估算</span></div>') +
         '<div style="font-size:10.5px;color:var(--ink-3);margin-top:9px;line-height:1.55">合成是当前瓶颈，GPU 同时只能驻留一个 1.7B 模型。</div>' +
-      '</div></div>' +
-    '</div>' +
+      '</div></div>' +    '</div>' +
   '</div>';
 }
 function overviewTaskCard(job) {
