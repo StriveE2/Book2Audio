@@ -1647,6 +1647,15 @@ def handle_reset(body):
     """
     targets = []
 
+    # 音色规格是流水线的必需输入：不存在就先建个空骨架，后面才有东西可清，
+    # 用户清完也能直接接着跑任务。
+    if not os.path.exists(P.CAST_FILE):
+        try:
+            with open(P.CAST_FILE, "w", encoding="utf-8") as fh:
+                json.dump({"voices": []}, fh, ensure_ascii=False, indent=1)
+        except OSError:
+            pass
+
     def add_dir(path, keep=(".gitkeep",)):
         if not os.path.isdir(path):
             return
@@ -1669,7 +1678,12 @@ def handle_reset(body):
         add_dir(os.path.join(P.VOICES_DIR, sub))
     add_dir(os.path.join(ROOT, "samples"))
     if body.get("with_specs"):
-        add_file(P.CAST_FILE)                  # 音色规格默认保留，勾选才清
+        # 清空音色规格，但文件必须留着：标注和合成都要读它，直接删会让整条流水线崩
+        # （曾经就这么崩过）。用空骨架覆盖，原内容由回收站备份，可以恢复。
+        targets.append(D.edit_action(
+            P.CAST_FILE,
+            lambda cfg: {"voices": []}
+            if isinstance(cfg, dict) and cfg.get("voices") else None))
 
     # 回收站里之前删掉的东西单独挪到归档：不能往回收站自己里面搬
     # （目标是它的子目录，shutil.move 会直接报错）。

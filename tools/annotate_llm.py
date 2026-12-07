@@ -31,6 +31,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -124,15 +125,24 @@ def build_character_table(cast_path, restrict=None):
     不筛的话模型会从别的书的名字里挑一个来填空（实测把牢房里说话的人标成了
     上一本书的角色「李博」），所以必须按本书正文过滤。
     """
-    data = json.load(open(cast_path, encoding="utf-8"))
+    # 音色规格可能还不存在（刚清空数据、或还没设计音色）。
+    # 标注只关心「谁说的这句话」，没有规格就该退化成不限制角色表，不能因此崩掉整条流水线。
+    if not cast_path or not os.path.exists(cast_path):
+        return "- 旁白（叙述者，非角色）", {"旁白"}
+    try:
+        data = json.load(open(cast_path, encoding="utf-8"))
+    except (OSError, ValueError):
+        return "- 旁白（叙述者，非角色）", {"旁白"}
     rows, names = [], set()
     for v in data.get("voices", []):
         if v["role"] == "旁白":
             continue
         if restrict is not None and v["role"] not in restrict:
             continue
-        rows.append(f"- {v['role']}（{'男' if v.get('gender')=='male' else '女'}，"
-                    f"{v.get('age','?')}岁）")
+        # 性别可能是空的（规格还没设计、或从 characters.json 临时补的角色名），
+        # 这时候写「女」是错的，如实写「性别未知」。
+        gender = {"male": "男", "female": "女"}.get(v.get("gender"), "性别未知")
+        rows.append(f"- {v['role']}（{gender}，{v.get('age') or '?'}岁）")
         names.add(v["role"])
     rows.append("- 旁白（叙述者，非角色）")
     names.add("旁白")
@@ -263,9 +273,33 @@ def main():
     paras = [p.strip() for p in ch["text"].splitlines() if p.strip()]
     # 人物表只保留本书正文里出现过的名字，避免模型从别的书里挑名字填空
     book_text = "\n".join(c.get("text", "") for c in chapters)
-    cast_all = json.load(open(args.cast, encoding="utf-8")).get("voices", [])
+    # 音色规格可能为空（刚清空数据、还没设计音色）。标注真正需要的是「这本书有哪些人」，
+    # 这个信息 characters.json 里有——用它临时补一份人物表，别让标注退化成只剩旁白。
+    cast_path = args.cast
+    cast_all = []
+    if os.path.exists(cast_path):
+        try:
+            cast_all = json.load(open(cast_path, encoding="utf-8")).get("voices", [])
+        except (OSError, ValueError):
+            cast_all = []
+    if not cast_all:
+        chars_path = os.path.join(os.path.dirname(os.path.abspath(args.chapters)),
+                                  "characters.json")
+        if os.path.exists(chars_path):
+            try:
+                chars = json.load(open(chars_path, encoding="utf-8"))
+            except (OSError, ValueError):
+                chars = []
+            rows = [{"role": c.get("name"), "gender": "", "age": ""}
+                    for c in chars if isinstance(c, dict) and c.get("name")]
+            if rows:
+                cast_path = os.path.join(tempfile.gettempdir(), "b2a_cast_fallback.json")
+                with open(cast_path, "w", encoding="utf-8") as fh:
+                    json.dump({"voices": rows}, fh, ensure_ascii=False)
+                cast_all = rows
+                log(f"[WARN] 音色规格为空，本次用 characters.json 的 {len(rows)} 个角色名作人物表")
     restrict = {v["role"] for v in cast_all if v["role"] in book_text}
-    table, names = build_character_table(args.cast, restrict=restrict)
+    table, names = build_character_table(cast_path, restrict=restrict)
 
     log(f"《{ch['title']}》 {len(paras)} 段 | 模型 {args.model} | 每批 {args.batch} 段")
 
@@ -321,7 +355,7 @@ def main():
     # 失败批次的兜底：整章退回规则版，但必须标记降级
     if failed:
         from annotate import annotate_chapter
-        rule_lines, _ = annotate_chapter(ch["text"], load_names(args.cast))
+        rule_lines, _ = annotate_chapter(ch["text"], load_names(cast_path))
         os.makedirs(os.path.dirname(os.path.abspath(args.out)) or ".", exist_ok=True)
         with open(args.out, "w", encoding="utf-8") as f:
             for role, text in rule_lines:

@@ -107,7 +107,15 @@ def gap_after(text, role, next_role=None, is_last=False):
 
 
 def load_cast():
-    cast = json.load(open(os.path.join(AUDIOBOOK_ROOT, "data", "cast.json"), encoding="utf-8"))
+    cast_path = os.path.join(AUDIOBOOK_ROOT, "data", "cast.json")
+    try:
+        cast = json.load(open(cast_path, encoding="utf-8"))
+    except (OSError, ValueError):
+        # 没有音色规格确实没法合成，但错误信息要能指导下一步，
+        # 而不是甩一个 FileNotFoundError 堆栈给用户。
+        raise RuntimeError(
+            "音色规格缺失：%s\n"
+            "  先到「音色库」设计或克隆音色（也可以从回收站恢复被清掉的规格）。" % cast_path)
     return {v["role"]: v for v in cast["voices"]}
 
 
