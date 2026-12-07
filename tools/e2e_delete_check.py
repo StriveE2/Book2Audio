@@ -18,6 +18,8 @@ import urllib.request
 
 BASE = "http://127.0.0.1:8765"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+import paths as P
 BACKUP = os.path.join(ROOT, "_backup_e2e")
 fails = []
 
@@ -106,7 +108,7 @@ def main():
 
     # ---------- 2. 成品单章 ----------
     work = "远行记"
-    final_dir = os.path.join(ROOT, "outputs", "final", work)
+    final_dir = os.path.join(P.FINAL_DIR, work)
     target = "chapter012.mp3"
     if os.path.isfile(os.path.join(final_dir, target)):
         before = snapshot(final_dir)
@@ -119,7 +121,7 @@ def main():
 
     # ---------- 3. 成品整本 ----------
     work2 = "远行记_bgm"
-    final2 = os.path.join(ROOT, "outputs", "final", work2)
+    final2 = os.path.join(P.FINAL_DIR, work2)
     if os.path.isdir(final2):
         before = snapshot(final2)
         eid = do_delete("outputBook", work2)
@@ -130,7 +132,7 @@ def main():
 
     # ---------- 4. 音色（规格 + wav）----------
     # 音色按书存放：outputs/cast/<书名>/<角色>.wav
-    cast_dir = os.path.join(ROOT, "outputs", "cast")
+    cast_dir = P.CAST_OUT
     cfg_all = json.load(open(os.path.join(ROOT, "data", "cast.json"), encoding="utf-8"))
     spec_roles = [v.get("role") for v in cfg_all.get("voices") or []]
     role, book_dir = None, None
@@ -190,7 +192,7 @@ def main():
     # 用临时探针，不用真实任务记录：测试脚本不该动用户的历史。
     # （早期版本这里删的是真实记录，某次恢复失败后被「清空回收站」永久清掉，
     #   六条任务历史就这么没了。现在只碰自己造的探针。）
-    jobs_dir = os.path.join(ROOT, "outputs", "_jobs")
+    jobs_dir = P.JOBS_DIR
     probe_job = os.path.join(jobs_dir, "__e2e_probe__.json")
     with open(probe_job, "w", encoding="utf-8") as fh:
         json.dump({"job_id": "__e2e_probe__", "book": "归途灯火", "pid": 0,
@@ -210,7 +212,7 @@ def main():
     # 「全清」是不可恢复的，不该由测试脚本替用户做主。
     sys.path.insert(0, os.path.join(ROOT, "tools"))
     import deleter as D
-    probe_dir = os.path.join(ROOT, "outputs", "_e2e_probe")
+    probe_dir = os.path.join(P.OUTPUTS, "_e2e_probe")
     os.makedirs(probe_dir, exist_ok=True)
     probe = os.path.join(probe_dir, "x.txt")
     with open(probe, "w", encoding="utf-8") as fh:

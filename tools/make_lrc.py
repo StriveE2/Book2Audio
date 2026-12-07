@@ -23,6 +23,8 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
+sys.path.insert(0, HERE)
+import paths as P
 
 
 def ts_lrc(seconds):
@@ -77,8 +79,8 @@ def main():
         except (AttributeError, ValueError):
             pass
 
-    src_root = os.path.join(ROOT, "outputs", "qwen_audiobook", args.book)
-    dest = args.dest or os.path.join(ROOT, "outputs", "final", args.book)
+    src_root = os.path.join(P.AUDIOBOOK_DIR, args.book)
+    dest = args.dest or os.path.join(P.FINAL_DIR, args.book)
     os.makedirs(dest, exist_ok=True)
 
     ch_dirs = sorted(glob.glob(os.path.join(src_root, "chapter*")))

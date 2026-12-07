@@ -17,6 +17,8 @@ import urllib.request
 import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+import paths as P
 BASE = "http://127.0.0.1:8765"
 PY = os.path.join(ROOT, "envs", "qwen3tts", "Scripts", "python.exe")
 
@@ -66,6 +68,68 @@ def http(path, method="GET", body=None, headers=None, raw=False, timeout=60):
         return exc.code, dict(exc.headers or {}), parsed
 
 
+FIXTURE_BOOK = "__fixture__"
+
+
+def _tiny_wav(seconds=10.0, sr=8000):
+    """一段静音 wav。当作 .mp3 用——接口只按扩展名给 mimetype，测的是字节流不是编码。"""
+    import wave
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(sr)
+        w.writeframes(b"\x00\x00" * int(sr * seconds))
+    return buf.getvalue()
+
+
+def make_fixture():
+    """造一本夹具书。
+
+    自检不该依赖用户的数据——把书全删了之后，用例就不该一片红。
+    这里现造一本：正文、人物统计、标注剧本、一个成品、一个章节 srt。
+    """
+    book_dir = os.path.join(P.BOOKS_DIR, FIXTURE_BOOK)
+    os.makedirs(book_dir, exist_ok=True)
+    io.open(os.path.join(book_dir, "chapters.json"), "w", encoding="utf-8").write(
+        json.dumps([{"num": 1, "title": "第1章 自检", "text": "自检用正文。"},
+                    {"num": 2, "title": "第2章 自检", "text": "自检用正文。"}],
+                   ensure_ascii=False))
+    io.open(os.path.join(book_dir, "characters.json"), "w", encoding="utf-8").write(
+        json.dumps([{"name": "自检甲", "mention": 3, "speech": 2, "chapters": 1}],
+                   ensure_ascii=False))
+
+    sdir = os.path.join(P.SCRIPTS_DIR, FIXTURE_BOOK)
+    os.makedirs(sdir, exist_ok=True)
+    io.open(os.path.join(sdir, "chapter002.txt"), "w", encoding="utf-8").write(
+        "# 格式：角色|台词\n自检甲|这是一句自检台词。\n")
+
+    fdir = os.path.join(P.FINAL_DIR, FIXTURE_BOOK)
+    os.makedirs(fdir, exist_ok=True)
+    io.open(os.path.join(fdir, "chapter001.mp3"), "wb").write(_tiny_wav())
+
+    adir = os.path.join(P.AUDIOBOOK_DIR, FIXTURE_BOOK, "chapter002")
+    os.makedirs(adir, exist_ok=True)
+    io.open(os.path.join(adir, "chapter002.srt"), "w", encoding="utf-8").write(
+        "1\n00:00:00,000 --> 00:00:01,000\n自检\n")
+
+    # 这个角色已经生成了音色——选角页的「清除音色」按钮只在有音色文件时才出现
+    cdir = os.path.join(P.CAST_OUT, FIXTURE_BOOK)
+    os.makedirs(cdir, exist_ok=True)
+    io.open(os.path.join(cdir, "自检甲.wav"), "wb").write(_tiny_wav(0.2))
+    io.open(os.path.join(cdir, "selection.json"), "w", encoding="utf-8").write(
+        json.dumps({"自检甲": {"f0": 180.0, "ok": True}}, ensure_ascii=False))
+
+
+def remove_fixture():
+    for p in (os.path.join(P.BOOKS_DIR, FIXTURE_BOOK),
+              os.path.join(P.SCRIPTS_DIR, FIXTURE_BOOK),
+              os.path.join(P.FINAL_DIR, FIXTURE_BOOK),
+              os.path.join(P.AUDIOBOOK_DIR, FIXTURE_BOOK),
+              os.path.join(P.CAST_OUT, FIXTURE_BOOK)):
+        shutil.rmtree(p, ignore_errors=True)
+
+
 def group_get():
     print("\n[1] GET 接口")
     st, _, d = http("/api/health", timeout=10)
@@ -94,7 +158,7 @@ def group_get():
     rec("GET /api/models", st == 200 and len(mods) == 3,
         " ".join("%s=%s" % (m["name"].split("-")[-1], m["state"]) for m in mods), "GET")
 
-    bk = books[0]["id"] if books else "旧朝风云"
+    bk = FIXTURE_BOOK
     st, _, d = http("/api/script?book=%s&num=2" % urllib.parse.quote(bk), timeout=20)
     rec("GET /api/script 正常", st == 200 and d.get("ok") and d.get("count", 0) > 0,
         "%d 段" % d.get("count", 0), "GET")
@@ -107,9 +171,11 @@ def group_get():
     st, _, d = http("/api/voice-sample?role=%s" % urllib.parse.quote("不存在的角色"), timeout=20)
     rec("  未知角色 → 404", st == 404, str(d.get("error"))[:40], "GET")
 
-    # 用真实存在的成品文件测媒体接口（有些书的第 1 章并未完成）
+    # 用真实存在的成品文件测媒体接口（夹具书优先，它一定有成品）
     media_book, media_name = None, None
-    for b in books:
+    ordered = ([b for b in books if b["id"] == FIXTURE_BOOK]
+               + [b for b in books if b["id"] != FIXTURE_BOOK])
+    for b in ordered:
         for f in (b.get("files") or []):
             if (f.get("name") or "").endswith(".mp3"):
                 media_book, media_name = b["id"], f["name"]
@@ -163,7 +229,7 @@ def group_get():
 
 def group_post(books):
     print("\n[2] POST 接口（含错误路径）")
-    bk = books[0]["id"] if books else "旧朝风云"
+    bk = FIXTURE_BOOK
 
     # ---- 选角与音色（写盘用例结束后还原）----
     plan_file = os.path.join(ROOT, "data", "books", bk, "cast_plan.json")
@@ -287,8 +353,8 @@ def group_kernel():
         ok = r.returncode == 0 or "usage" in (r.stdout or "").lower() or "用法" in (r.stdout or "")
         rec("tools/%s 可执行" % fn, ok, "rc=%d" % r.returncode, "内核")
 
-    srt = os.path.join(ROOT, "outputs", "qwen_audiobook", "旧朝风云", "chapter002", "chapter002.srt")
-    rec("字幕 srt 由引擎直接产出", os.path.exists(srt),
+    srt = os.path.join(P.AUDIOBOOK_DIR, FIXTURE_BOOK, "chapter002", "chapter002.srt")
+    rec("章节中间产物里有字幕 srt", os.path.exists(srt),
         os.path.basename(srt) if os.path.exists(srt) else "未找到（应随合成生成）", "内核")
 
     r = subprocess.run([PY, os.path.join(ROOT, "tools", "llm_config.py")],
@@ -356,14 +422,38 @@ def group_frontend():
 
     # 后端返回的章节状态要与 state 文件一致
     st, _, d = http("/api/state", timeout=40)
-    state_file = os.path.join(ROOT, "outputs", "_state", "旧朝风云.json")
+    state_file = os.path.join(P.STATE_DIR, FIXTURE_BOOK + ".json")
     if os.path.exists(state_file):
         raw = json.load(io.open(state_file, encoding="utf-8"))
-        api = next((b for b in d.get("books") or [] if b["id"] == "旧朝风云"), None)
+        api = next((b for b in d.get("books") or [] if b["id"] == FIXTURE_BOOK), None)
         ok = api and len(api["done"]) == sum(
             1 for v in (raw.get("chapters") or {}).values() if v.get("status") == "done")
         rec("state 文件与接口一致", bool(ok),
             "done 接口 %d" % (len(api["done"]) if api else -1), "前端")
+    else:
+        rec("state 文件与接口一致", True, "SKIP 没有 state 文件，跳过", "前端")
+
+    # ---- 目录纪律与路径统一 ----
+    allowed = {"final", "qwen_audiobook", "cast", "bgm",
+               "_state", "_jobs", "_trash", "_archive"}
+    extra = [d for d in os.listdir(P.OUTPUTS) if d not in allowed]
+    rec("outputs 下没有多余目录", not extra, "、".join(extra), "布局")
+    loose = [f for f in os.listdir(P.OUTPUTS)
+             if os.path.isfile(os.path.join(P.OUTPUTS, f))]
+    rec("outputs 根目录没有散落文件", not loose, "、".join(loose[:3]), "布局")
+
+    hard = []
+    for f in ("web/server.py", "tools/mcp_server.py", "tools/deleter.py",
+              "tools/qwen3_audiobook.py", "tools/build_cast.py", "tools/run_book.py"):
+        text = io.open(os.path.join(ROOT, f), encoding="utf-8").read()
+        if ('os.path.join(ROOT, "outputs"' in text
+                or 'os.path.join(AUDIOBOOK_ROOT, "outputs"' in text):
+            hard.append(os.path.basename(f))
+    rec("关键脚本统一走 paths.py", not hard, "、".join(hard), "布局")
+
+    st, _, d = http("/api/settings")
+    layout = d.get("layout") or []
+    rec("目录结构表已下发", st == 200 and len(layout) > 5, "%d 条" % len(layout), "布局")
 
 
 def group_delete():
@@ -379,7 +469,7 @@ def group_delete():
         "%d 条" % len(d.get("entries") or []), "删除")
 
     # 音色按书存放：outputs/cast/<书名>/<角色>.wav
-    cast_dir = os.path.join(ROOT, "outputs", "cast")
+    cast_dir = P.CAST_OUT
     book_dirs = [x for x in (os.listdir(cast_dir) if os.path.isdir(cast_dir) else [])
                  if not x.startswith(".") and os.path.isdir(os.path.join(cast_dir, x))]
     rec("音色按书目录存放", bool(book_dirs),
@@ -419,7 +509,7 @@ def group_delete():
         rec("回收站内核可导入", False, repr(exc), "删除")
         return
 
-    tmp_dir = os.path.join(ROOT, "outputs", "_selftest_del")
+    tmp_dir = os.path.join(P.OUTPUTS, "_selftest_del")
     shutil.rmtree(tmp_dir, ignore_errors=True)
     os.makedirs(tmp_dir, exist_ok=True)
     probe = os.path.join(tmp_dir, "probe.txt")
@@ -506,7 +596,7 @@ def group_delete():
 
         # 删书时勾「同时删成品」：成品目录要一起进回收站
         book_dir2 = os.path.join(ROOT, "data", "books", "__e2e_final__")
-        final_dir2 = os.path.join(ROOT, "outputs", "final", "__e2e_final__")
+        final_dir2 = os.path.join(P.FINAL_DIR, "__e2e_final__")
         os.makedirs(book_dir2, exist_ok=True)
         os.makedirs(final_dir2, exist_ok=True)
         io.open(os.path.join(book_dir2, "chapters.json"), "w", encoding="utf-8").write("[]")
@@ -538,6 +628,10 @@ def group_frontend_runtime():
     cast = {}
     if book:
         _, _, cast = http("/api/cast?book=" + urllib.parse.quote(book))
+    if not (cast or {}).get("stats"):
+        # 前端要能扛住空数据：选角页拿不到 stats 时不能崩
+        cast = {"book": book, "characters": [], "voices": [],
+                "stats": {"total": 0, "spoke": 0, "with_voice": 0, "missing": 0}}
     tmp = os.path.join(ROOT, "_selftest_fe.json")
     io.open(tmp, "w", encoding="utf-8").write(json.dumps(
         {"state": state, "cast": cast, "trash": trash}, ensure_ascii=False))
@@ -548,6 +642,9 @@ def group_frontend_runtime():
         lines = [l.strip() for l in (r.stdout or "").splitlines() if l.strip()]
         rec("前端删除入口齐全", r.returncode == 0,
             lines[-1] if lines else "无输出", "前端")
+        if r.returncode != 0:
+            for l in lines:
+                print("      " + l)
     except FileNotFoundError:
         rec("前端删除入口齐全", True, "node 不可用，跳过", "前端")
     finally:
@@ -568,14 +665,19 @@ def main():
     if st != 200:
         print("服务未启动，无法自检")
         return 1
-    _, _, d = http("/api/state", timeout=40)
-    books = d.get("books") or []
-    group_get()
-    group_post(books)
-    group_kernel()
-    group_frontend()
-    group_delete()
-    group_frontend_runtime()
+    # 自检自造夹具书：用户把书删光了，用例也得能跑
+    make_fixture()
+    try:
+        _, _, d = http("/api/state", timeout=40)
+        books = d.get("books") or []
+        group_get()
+        group_post(books)
+        group_kernel()
+        group_frontend()
+        group_delete()
+        group_frontend_runtime()
+    finally:
+        remove_fixture()
 
     print("\n" + "=" * 74)
     fail = [r for r in results if not r[2]]

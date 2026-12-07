@@ -36,6 +36,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 TOOLS = os.path.join(ROOT, "tools")
 sys.path.insert(0, TOOLS)
+import paths as P
 
 try:
     import mcp_server as M
@@ -49,11 +50,11 @@ except Exception as exc:  # pragma: no cover - 环境坏了要给出人能看懂
         "        envs\\qwen3tts\\Scripts\\python.exe web\\server.py\n" % (exc,))
     raise
 
-BOOKS_DIR = os.path.join(ROOT, "data", "books")
-STATE_DIR = os.path.join(ROOT, "outputs", "_state")
-FINAL_DIR = os.path.join(ROOT, "outputs", "final")
-CAST_FILE = os.path.join(ROOT, "data", "cast.json")
-LLM_CFG = os.path.join(ROOT, "data", "llm.json")
+BOOKS_DIR = P.BOOKS_DIR
+STATE_DIR = P.STATE_DIR
+FINAL_DIR = P.FINAL_DIR
+CAST_FILE = P.CAST_FILE
+LLM_CFG = P.LLM_FILE
 VENV_DIR = os.path.join(ROOT, "envs", "qwen3tts")
 HF_CLI = os.path.join(VENV_DIR, "Scripts", "hf.exe")
 MODEL_ROOT = os.path.join(ROOT, "models", "Qwen3-TTS")
@@ -472,6 +473,7 @@ def settings_payload():
             "cfg_path": os.path.relpath(LLM_CFG, ROOT),
         },
         "post": post_defaults(),
+        "layout": layout_payload(),
         "system": {
             "root": ROOT,
             "engine": "Qwen3-TTS-12Hz-1.7B-VoiceDesign",
@@ -736,6 +738,39 @@ def final_only_payload(known):
     return out
 
 
+def _dir_stats(path):
+    """目录里的文件数与总字节。"""
+    n, total = 0, 0
+    if not os.path.isdir(path):
+        return 0, 0
+    for base, _dirs, files in os.walk(path):
+        for f in files:
+            n += 1
+            try:
+                total += os.path.getsize(os.path.join(base, f))
+            except OSError:
+                pass
+    return n, total
+
+
+def layout_payload():
+    """目录结构说明 + 实际占用。
+
+    说明表来自 tools/paths.py —— 界面上的文字和代码里的路径同源，
+    不会出现「文档说一个地方、代码放另一个地方」。
+    """
+    out = []
+    for item in P.LAYOUT:
+        rel = item["path"]
+        base = rel.split("<")[0].rstrip("/\\")
+        p = os.path.join(ROOT, base)
+        files, size = _dir_stats(p)
+        out.append({"path": rel, "kind": item["kind"], "desc": item["desc"],
+                    "base": base, "files": files, "size": size,
+                    "exists": os.path.isdir(p)})
+    return out
+
+
 def state_payload():
     # 语速只存在 job 记录里，state 没有这个字段；按书取最近一次实际用过的值。
     raw_jobs = M.recent_jobs(20)
@@ -971,7 +1006,7 @@ def read_script(book, num):
 #   data/cast.json                   音色设计规格（instruct + target_f0）→ 三本书共用
 #   outputs/cast/<角色>.wav          合成时真正用的参考音色
 
-CAST_OUT = os.path.join(ROOT, "outputs", "cast")
+CAST_OUT = P.CAST_OUT
 
 _cast_build = {"proc": None, "started": None, "log": None, "roles": [], "takes": 0, "ok": None}
 
@@ -1088,7 +1123,7 @@ def cast_wav_path(role, book=""):
     """参考音色文件的实际路径。试听和合成都要用同一套查找规则。"""
     for cand in ([os.path.join(CAST_OUT, book, role + ".wav")] if book else []) + \
                  [os.path.join(CAST_OUT, role + ".wav"),
-                  os.path.join(ROOT, "outputs", "_archive", "cast_flat", role + ".wav")]:
+                  os.path.join(P.ARCHIVE_DIR, "cast_flat", role + ".wav")]:
         if cand and os.path.isfile(cand):
             return cand
     if os.path.isdir(CAST_OUT) and book:
@@ -1309,7 +1344,7 @@ def start_cast_build(roles, takes=4, seed=1000, book=""):
 
 def alerts_payload():
     """告警历史。告警由内核写文件（logs/alerts/*.json），这里只读。"""
-    alert_dir = os.path.join(ROOT, "logs", "alerts")
+    alert_dir = P.ALERTS_DIR
     history = []
     if os.path.isdir(alert_dir):
         names = sorted((n for n in os.listdir(alert_dir) if n.endswith(".json")),
@@ -1360,7 +1395,7 @@ def _plan_book(name, with_final=False):
     acts = [
         D.move_action(os.path.join(BOOKS_DIR, name)),
         D.move_action(os.path.join(ROOT, "scripts", name)),
-        D.move_action(os.path.join(ROOT, "outputs", "qwen_audiobook", name)),
+        D.move_action(os.path.join(P.AUDIOBOOK_DIR, name)),
         D.move_action(os.path.join(STATE_DIR, "%s.json" % name)),
         D.move_action(os.path.join(STATE_DIR, "%s.events.jsonl" % name)),
     ]
@@ -1465,7 +1500,7 @@ def _plan_output_book(work):
 
 def _plan_job(job_id):
     """删任务记录：日志和已产出章节都留着。"""
-    return job_id, [D.move_action(os.path.join(ROOT, "outputs", "_jobs", job_id + ".json"))], [
+    return job_id, [D.move_action(os.path.join(P.JOBS_DIR, job_id + ".json"))], [
         "任务记录：outputs\\_jobs\\%s.json" % job_id,
         "运行日志与已产出章节保留",
     ]
@@ -1559,6 +1594,9 @@ _FOLDER_KINDS = {
     "jobs": lambda name: os.path.join("logs", "jobs"),
     "scripts": lambda name: os.path.join("scripts", safe_book_name(name)),
     "trash": lambda name: os.path.join("outputs", "_trash"),
+    # 「目录结构」区块的打开按钮：只允许 layout 里列出的目录
+    "layout": (lambda name: name if name in
+               {i["path"].split("<")[0].rstrip("/\\") for i in P.LAYOUT} else ""),
 }
 
 

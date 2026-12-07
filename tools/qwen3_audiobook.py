@@ -35,13 +35,14 @@ import torch
 HERE = os.path.dirname(os.path.abspath(__file__))
 AUDIOBOOK_ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
+import paths as P
 sys.path.insert(0, os.path.join(AUDIOBOOK_ROOT, "indextts25-desktop-t8"))
 
 from qwen3tts_test import save_wav  # noqa: E402
 from build_audiobook import parse_script, ScriptError  # noqa: E402,F401
 
 BASE_DIR = os.path.join(AUDIOBOOK_ROOT, "models", "Qwen3-TTS", "Qwen3-TTS-12Hz-1.7B-Base")
-CAST_OUT = os.path.join(AUDIOBOOK_ROOT, "outputs", "cast")
+CAST_OUT = P.CAST_OUT
 # 当前合成的书名。参考音色按书存放（outputs/cast/<书名>/），这里决定去哪找。
 BOOK = ""
 DEFAULT_ROLE = "旁白"
@@ -162,8 +163,7 @@ def find_cast_wav(role, book=""):
             p = os.path.join(CAST_OUT, name, role + ".wav")
             if os.path.isfile(p):
                 cands.append(p)
-    cands.append(os.path.join(AUDIOBOOK_ROOT, "outputs", "_archive", "cast_flat",
-                              role + ".wav"))
+    cands.append(os.path.join(P.ARCHIVE_DIR, "cast_flat", role + ".wav"))
     for c in cands:
         if os.path.isfile(c):
             return c
@@ -640,10 +640,10 @@ def main():
     stem = os.path.splitext(os.path.basename(args.script))[0]
     if args.limit and not args.out:
         # 冒烟测试绝不能污染正式目录：--limit 时自动隔离
-        out_dir = os.path.join(AUDIOBOOK_ROOT, "outputs", "_smoke", stem)
+        out_dir = os.path.join(P.OUTPUTS, "_smoke", stem)
         log(f"[WARN] --limit 模式，输出隔离到 {out_dir}，不写入正式产物")
     else:
-        out_dir = args.out or os.path.join(AUDIOBOOK_ROOT, "outputs", "qwen_audiobook", stem)
+        out_dir = args.out or os.path.join(P.AUDIOBOOK_DIR, stem)
     os.makedirs(out_dir, exist_ok=True)
 
     cast = load_cast()

@@ -21,9 +21,11 @@ import shutil
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-CAST_OUT = os.path.join(ROOT, "outputs", "cast")
-BOOKS_DIR = os.path.join(ROOT, "data", "books")
-ARCHIVE = os.path.join(ROOT, "outputs", "_archive", "cast_flat")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import paths as P
+CAST_OUT = P.CAST_OUT
+BOOKS_DIR = P.BOOKS_DIR
+ARCHIVE = os.path.join(P.ARCHIVE_DIR, "cast_flat")
 
 # 旁白不在任何书的 characters.json 里（它是每本书的默认角色），
 # 但每本书都要用，所以每本书都放一份。

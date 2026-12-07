@@ -23,6 +23,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
+import paths as P
 
 import qwen3_audiobook as qa  # noqa: E402  （复用 gap_after / trim_silence / read_wav）
 
@@ -119,7 +120,7 @@ def main():
         except (AttributeError, ValueError):
             pass
 
-    root = os.path.join(ROOT, "outputs", "qwen_audiobook", args.book)
+    root = os.path.join(P.AUDIOBOOK_DIR, args.book)
     if not os.path.isdir(root):
         raise SystemExit(f"找不到 {root}")
 
@@ -146,7 +147,7 @@ def main():
         if wav and args.post:
             # 复用后期脚本，保证两遍 loudnorm 与正式流程一致
             import subprocess
-            dst_dir = os.path.join(ROOT, "outputs", "final", args.book)
+            dst_dir = os.path.join(P.FINAL_DIR, args.book)
             os.makedirs(dst_dir, exist_ok=True)
             dst = os.path.join(dst_dir, f"chapter{n:03d}.mp3")
             proc = subprocess.run(

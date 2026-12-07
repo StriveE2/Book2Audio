@@ -11,13 +11,15 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
+sys.path.insert(0, HERE)
+import paths as P
 PY = os.path.join(ROOT, "envs", "qwen3tts", "Scripts", "python.exe")
 SRC = ["outputs/bgm/india/indian_ambience.mp3",
        "outputs/bgm/india/sacred_india.mp3",
        "outputs/bgm/india/mumbai_mood.mp3"]
-MASTER = os.path.join(ROOT, "outputs", "bgm", "india", "_master_2400.wav")
-OUT_DIR = os.path.join(ROOT, "outputs", "final", "远行记_bgm")
-WAV_DIR = os.path.join(ROOT, "outputs", "qwen_audiobook", "远行记")
+MASTER = os.path.join(P.BGM_DIR, "india", "_master_2400.wav")
+OUT_DIR = os.path.join(P.FINAL_DIR, "远行记_bgm")
+WAV_DIR = os.path.join(P.AUDIOBOOK_DIR, "远行记")
 
 
 def probe(path):
@@ -55,7 +57,7 @@ def main():
         # 每章换一个起点，跨度 137 秒（互质，避免同一段反复出现）
         span = max(1.0, 2400.0 - dur - 10)
         offset = ((num - 1) * 137.0) % span
-        seg = os.path.join(ROOT, "outputs", "bgm", "india", f"_seg_ch{num:03d}.wav")
+        seg = os.path.join(P.BGM_DIR, "india", f"_seg_ch{num:03d}.wav")
         subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-y", "-ss", f"{offset:.1f}",
                         "-i", MASTER, "-t", f"{dur:.2f}",
                         "-ar", "24000", "-ac", "1", "-c:a", "pcm_s16le", seg],

@@ -14,6 +14,8 @@ import numpy as np
 import torchaudio
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+import paths as P  # noqa: E402
 BOOK = os.environ.get("B2A_BOOK", "旧朝风云")
 
 
@@ -52,7 +54,7 @@ def f0_median(x, sr=16000, fmin=70, fmax=400, frame=1024, hop=256):
 
 
 def main(chapter):
-    d = os.path.join(ROOT, "outputs", "qwen_audiobook", BOOK, "chapter%03d" % chapter)
+    d = os.path.join(P.AUDIOBOOK_DIR, BOOK, "chapter%03d" % chapter)
     mf = os.path.join(d, "manifest.json")
     if not os.path.exists(mf):
         print("找不到 manifest：", mf)

@@ -1847,7 +1847,7 @@ function outputsTableHtml() {
   const trs = rows.map(r => {
     const label = r.num ? String(r.num).padStart(3, '0') : '—';
     // 变体目录没有章节元数据，标题直接用文件名，别显示成空的「第N 章」
-    const title = r.orphan ? r.name : (r.num ? titleOf(r.book, r.num) : r.name);
+    const title = r.orphan ? (r.name + '（书已删除）') : (r.num ? titleOf(r.book, r.num) : r.name);
     // data-book 必须带上：现在一行可能来自任意一本书，不能再靠 state.book 猜
     return '<tr data-act="play-file" data-book="' + escAttr(r.book.id) + '" data-name="' + escAttr(r.name) + '">' +
       '<td class="cn">' + label + '</td>' +
@@ -1937,8 +1937,31 @@ function sysItem(k, v, cls) {
   return '<div class="sys-item"><div class="k">' + k + '</div>' +
     '<div class="v' + (cls ? ' ' + cls : '') + '">' + escAttr(v) + '</div></div>';
 }
-function readLlmForm() {
-  const g = (id) => (document.getElementById(id) || {}).value || '';
+/* 目录结构：说明来自 tools/paths.py，与代码里的路径同源。
+   想知道「哪个文件该放哪儿」，看这张表，不用翻源码。 */
+function layoutRowsHtml() {
+  const rows = (SETTINGS && SETTINGS.layout) || [];
+  if (!rows.length) {
+    return '<div class="note" style="padding:12px 0">目录信息没拿到（需要连接 Web 服务）。</div>';
+  }
+  const kindColor = {'输入': 'ok', '配置': 'ok', '产物': 'mute',
+                     '素材': 'mute', '状态': 'warn', '归档': 'mute', '日志': 'mute'};
+  return rows.map(r =>
+    '<tr>' +
+    '<td style="font-family:Consolas,monospace;font-size:11px;white-space:nowrap">' +
+    escAttr(r.path) + '</td>' +
+    '<td style="width:52px"><span class="badge ' + (kindColor[r.kind] || 'mute') + '">' +
+    escAttr(r.kind) + '</span></td>' +
+    '<td style="font-size:11.5px">' + escAttr(r.desc) + '</td>' +
+    '<td class="r" style="width:74px">' + (r.exists ? fmtInt(r.files) : '—') + '</td>' +
+    '<td class="r" style="width:78px">' + (r.exists ? fmtSize(r.size) : '—') + '</td>' +
+    '<td class="r" style="width:52px">' +
+    (r.exists ? '<button class="btn btn-sm btn-ghost" data-act="open-folder" data-kind="layout" data-name="' +
+      escAttr(r.base) + '">打开</button>' : '') +
+    '</td></tr>').join('');
+}
+
+function readLlmForm() {  const g = (id) => (document.getElementById(id) || {}).value || '';
   return {
     base_url: g('sBaseUrl').trim(),
     model: g('sModel').trim(),
@@ -2025,7 +2048,7 @@ async function loadCast(book) {
   }
   await loadCastBuild();
   const badge = $('navCast');
-  if (badge) badge.textContent = CAST ? CAST.stats.missing : '—';
+  if (badge) badge.textContent = CAST && CAST.stats ? CAST.stats.missing : '—';
 }
 
 async function loadCastBuild() {
@@ -2173,7 +2196,7 @@ function castDetail() {
 }
 
 function castMetricsHtml() {
-  const s = CAST.stats;
+  const s = CAST.stats || {total: 0, spoke: 0, with_voice: 0, missing: 0};
   return '<div class="metrics">' +
     metric('候选人物', fmtInt(s.total), '解析出的人物', '') +
     metric('有台词', fmtInt(s.spoke), '剧本里真实出场', '') +
@@ -2408,6 +2431,19 @@ function viewSettings() {
               escAttr(h.message) + '</td></tr>').join('') +
             '</tbody></table></div>'
           : '<div style="font-size:11.5px;color:var(--ink-3)">还没有告警记录。</div>') +
+      '</div>' +
+    '</div>' +
+
+    /* ---- 目录结构 ---- */
+    '<div class="panel" style="margin-bottom:12px">' +
+      '<div class="panel-head"><span class="panel-title">目录结构</span>' +
+      '<span class="spacer"></span>' +
+      '<span style="font-size:10.5px;color:var(--ink-3)">路径定义在 tools/paths.py，与代码同源</span></div>' +
+      '<div class="panel-body" style="padding:0 15px 12px">' +
+      '<table class="table"><thead><tr><th>路径</th><th style="width:52px">用途</th><th>说明</th>' +
+      '<th class="r" style="width:74px">文件</th><th class="r" style="width:78px">大小</th>' +
+      '<th class="r" style="width:52px"></th></tr></thead>' +
+      '<tbody>' + layoutRowsHtml() + '</tbody></table>' +
       '</div>' +
     '</div>' +
 

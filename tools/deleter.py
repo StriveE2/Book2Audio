@@ -22,7 +22,9 @@ import sys
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-TRASH_DIR = os.path.join(ROOT, "outputs", "_trash")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import paths as P
+TRASH_DIR = P.TRASH_DIR
 
 
 # ------------------------------------------------------------------ 路径工具

@@ -37,6 +37,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 AUDIOBOOK_ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
+import paths as P
 from annotate_llm import raise_alert, log  # noqa: E402
 
 PY = sys.executable
@@ -342,7 +343,7 @@ def main():
     ap.add_argument("--scripts-dir", default=None, help="剧本输出目录")
     ap.add_argument("--out-root", default=None,
                     help="合成产物目录，默认 outputs\\qwen_audiobook\\<书名>")
-    ap.add_argument("--state-dir", default=os.path.join(AUDIOBOOK_ROOT, "outputs", "_state"))
+    ap.add_argument("--state-dir", default=P.STATE_DIR)
     ap.add_argument("--final-dir", default=None,
                     help="成品 mp3 输出目录，默认 outputs\\final\\<书名>")
     ap.add_argument("--skip-post", action="store_true",
@@ -379,8 +380,8 @@ def main():
     book = args.book or os.path.basename(os.path.dirname(os.path.abspath(args.chapters)))
     args.scripts_dir = args.scripts_dir or os.path.join(AUDIOBOOK_ROOT, "scripts", book)
     # 每本书独立目录：否则不同书的 chapter001 会互相覆盖（已踩过）
-    args.out_root = args.out_root or os.path.join(AUDIOBOOK_ROOT, "outputs", "qwen_audiobook", book)
-    args.final_dir = args.final_dir or os.path.join(AUDIOBOOK_ROOT, "outputs", "final", book)
+    args.out_root = args.out_root or os.path.join(P.AUDIOBOOK_DIR, book)
+    args.final_dir = args.final_dir or os.path.join(P.FINAL_DIR, book)
     os.makedirs(args.scripts_dir, exist_ok=True)
     os.makedirs(args.out_root, exist_ok=True)
     os.makedirs(args.final_dir, exist_ok=True)

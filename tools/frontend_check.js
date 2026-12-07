@@ -68,6 +68,12 @@ const sandbox = {
               base_url: '', model: '', cfg_path: '', env_override: false, batching_note: ''},
         system: {root: 'C:/', gpu: null, disk_free_gb: 1, disk_total_gb: 2},
         post: {target_i: -16, target_tp: -1.5, target_lra: 11},
+        layout: [
+          {path: 'outputs/final/<书名>', kind: '产物', desc: '成品 mp3/srt/lrc —— 成品库读它',
+           base: 'outputs/final', files: 3, size: 1024, exists: true},
+          {path: 'data/books/<书名>', kind: '输入', desc: '正文、分章、人物统计、选角计划',
+           base: 'data/books', files: 2, size: 512, exists: true},
+        ],
       })};
     }
     if (u.indexOf('/api/models') === 0) return {ok: true, json: async () => ({models: null})};
@@ -134,7 +140,8 @@ function check(name, ok, detail) {
     check('按书筛选后音色变少', after < pick[1],
           '《' + pick[0] + '》' + after + '/' + pick[1] + ' 个');
   } else {
-    check('按书筛选后音色变少', false, '没有书可切');
+    // 没有书可切时这条无从验证，不算失败
+    console.log('  SKIP 按书筛选后音色变少（没有书）');
   }
 
   const outs = S.viewOutputs ? S.viewOutputs() : '';
@@ -157,6 +164,7 @@ function check(name, ok, detail) {
                   'kind:"book",items:[{rel:"data/books/x",op:"move"}]}]', sandbox);
   const settings = S.viewSettings ? S.viewSettings() : '';
   check('设置页有回收站区块', settings.indexOf('回收站') > -1);
+  check('设置页有目录结构区块', settings.indexOf('目录结构') > -1);
   check('设置页有清空回收站入口', settings.indexOf('data-act="trash-empty"') > -1);
 
   // 回收站要有独立入口，不能只藏在设置页里

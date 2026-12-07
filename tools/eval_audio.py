@@ -7,9 +7,11 @@ import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+import paths as P  # noqa: E402
 BOOK = os.environ.get("B2A_BOOK", "旧朝风云")
-FINAL = os.path.join(ROOT, "outputs", "final", BOOK)
-SCRIPTS = os.path.join(ROOT, "scripts", BOOK)
+FINAL = os.path.join(P.FINAL_DIR, BOOK)
+SCRIPTS = os.path.join(P.SCRIPTS_DIR, BOOK)
 
 
 def ffprobe(path):

@@ -23,6 +23,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
+import paths as P
 
 import qwen3_audiobook as qa  # noqa: E402
 from build_audiobook import parse_script  # noqa: E402
@@ -63,7 +64,7 @@ def main():
         except (AttributeError, ValueError):
             pass
 
-    ch_dir = os.path.join(ROOT, "outputs", "qwen_audiobook", args.book,
+    ch_dir = os.path.join(P.AUDIOBOOK_DIR, args.book,
                           f"chapter{args.chapter:03d}")
     script = os.path.join(ROOT, "scripts", args.book, f"chapter{args.chapter:03d}.txt")
     if not os.path.isdir(ch_dir) or not os.path.exists(script):
@@ -103,7 +104,7 @@ def main():
     if peak > 0.99:
         full = full * (0.95 / peak)
 
-    out = args.out or os.path.join(ROOT, "outputs", "_demo",
+    out = args.out or os.path.join(P.OUTPUTS, "_demo",
                                    f"{args.book}_ch{args.chapter:03d}_{len(timeline)}seg.wav")
     os.makedirs(os.path.dirname(out), exist_ok=True)
     with wave.open(out, "wb") as h:

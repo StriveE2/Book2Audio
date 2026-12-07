@@ -23,11 +23,12 @@ import torch
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
+import paths as P
 from f0_hps import f0_array  # noqa: E402
 from qwen3tts_test import load_model, save_wav, DESIGN_DIR, OUT_DIR  # noqa: E402
 
-CAST_PATH = os.path.join(ROOT, "data", "cast.json")
-CAST_OUT = os.path.join(os.path.dirname(OUT_DIR), "cast")
+CAST_PATH = P.CAST_FILE
+CAST_OUT = P.CAST_OUT
 
 
 def load_wav(path):

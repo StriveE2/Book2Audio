@@ -24,6 +24,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
+import paths as P
 
 
 def find_ffmpeg():
@@ -120,7 +121,7 @@ def main():
     bgm = args.bgm
     if args.make and not bgm:
         dur = probe_duration(args.voice) or 300.0
-        bgm = os.path.join(ROOT, "outputs", "bgm",
+        bgm = os.path.join(P.BGM_DIR,
                            f"bgm_{args.make}_{int(dur)}s.wav")
         if not os.path.exists(bgm):
             bgm = make_bgm(dur, args.make, bgm)

@@ -18,8 +18,10 @@ import torch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
+sys.path.insert(0, HERE)
+import paths as P  # noqa: E402
 MODEL_ROOT = os.path.join(ROOT, "models", "Qwen3-TTS")
-OUT_DIR = os.path.join(ROOT, "outputs", "qwen3")
+OUT_DIR = os.path.join(P.OUTPUTS, "qwen3")
 DESIGN_DIR = os.path.join(MODEL_ROOT, "Qwen3-TTS-12Hz-1.7B-VoiceDesign")
 CUSTOM_DIR = os.path.join(MODEL_ROOT, "Qwen3-TTS-12Hz-1.7B-CustomVoice")
 

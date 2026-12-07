@@ -18,6 +18,8 @@ from datetime import datetime
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
+sys.path.insert(0, HERE)
+import paths as P
 
 LABEL = {
     "done": "已完成",
@@ -97,7 +99,7 @@ def main():
 
     ap = argparse.ArgumentParser(description="查看批量生成进度")
     ap.add_argument("--book", default="归途灯火")
-    ap.add_argument("--state-dir", default=os.path.join(ROOT, "outputs", "_state"))
+    ap.add_argument("--state-dir", default=P.STATE_DIR)
     ap.add_argument("--final-dir", default=None,
                     help="成品目录，默认 outputs\\final\\<书名>")
     ap.add_argument("--logs-dir", default=os.path.join(ROOT, "logs"))
@@ -105,7 +107,7 @@ def main():
     args = ap.parse_args()
 
     if not args.final_dir:
-        args.final_dir = os.path.join(ROOT, "outputs", "final", args.book)
+        args.final_dir = os.path.join(P.FINAL_DIR, args.book)
     state_path = os.path.join(args.state_dir, args.book + ".json")
     if not os.path.exists(state_path):
         print(f"没有找到状态文件：{state_path}")

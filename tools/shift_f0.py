@@ -19,10 +19,11 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
+import paths as P
 
 from f0_hps import f0_hps  # noqa: E402
 
-CAST = os.path.join(ROOT, "outputs", "cast")
+CAST = P.CAST_OUT
 
 
 def shift(src, dst, ratio, sr=24000):
@@ -65,7 +66,7 @@ def main():
     if args.dry_run:
         return 0
 
-    backup = os.path.join(ROOT, "outputs", "_archive", "cast_backup",
+    backup = os.path.join(P.ARCHIVE_DIR, "cast_backup",
                           f"{args.role}_pre_shift.wav")
     os.makedirs(os.path.dirname(backup), exist_ok=True)
     shutil.copy2(src, backup)

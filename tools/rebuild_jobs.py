@@ -18,9 +18,11 @@ import sys
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-JOBS_DIR = os.path.join(ROOT, "outputs", "_jobs")
-LOGS_DIR = os.path.join(ROOT, "logs", "jobs")
-STATE_DIR = os.path.join(ROOT, "outputs", "_state")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import paths as P
+JOBS_DIR = P.JOBS_DIR
+LOGS_DIR = P.JOBS_LOGS
+STATE_DIR = P.STATE_DIR
 PY = os.path.join(ROOT, "envs", "qwen3tts", "Scripts", "python.exe")
 RUN_BOOK = os.path.join(ROOT, "tools", "run_book.py")
 

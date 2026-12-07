@@ -28,6 +28,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
+import paths as P
 
 import llm_config  # noqa: E402  与 annotate_llm / Web 共用同一套配置解析
 
@@ -52,9 +53,9 @@ def _resolve_python():
 PY = _resolve_python()
 RUN_BOOK = os.path.join(HERE, "run_book.py")
 BOOKS_DIR = os.path.join(ROOT, "data", "books")
-STATE_DIR = os.path.join(ROOT, "outputs", "_state")
-JOBS_DIR = os.path.join(ROOT, "outputs", "_jobs")
-LOGS_DIR = os.path.join(ROOT, "logs", "jobs")
+STATE_DIR = P.STATE_DIR
+JOBS_DIR = P.JOBS_DIR
+LOGS_DIR = P.JOBS_LOGS
 
 PROTOCOL = "2024-11-05"
 SERVER_NAME = "audiobook-pipeline"
@@ -421,7 +422,7 @@ def tool_list_books(_args):
         done = [int(k) for k, v in chs.items() if (v or {}).get("status") == "done"]
         bad = [int(k) for k, v in chs.items()
                if (v or {}).get("status") in ("failed", "needs_cast", "fatal")]
-        final_dir = os.path.join(ROOT, "outputs", "final", name)
+        final_dir = os.path.join(P.FINAL_DIR, name)
         mp3 = len([f for f in os.listdir(final_dir)
                    if f.endswith(".mp3")]) if os.path.isdir(final_dir) else 0
         miss = sorted(set(range(1, total + 1)) - set(done) - set(bad))
@@ -615,7 +616,7 @@ def tool_list_outputs(args):
     if not book:
         return "错误：必须提供 book。"
     kind = (args.get("kind") or "mp3").lower()
-    final_dir = os.path.join(ROOT, "outputs", "final", book)
+    final_dir = os.path.join(P.FINAL_DIR, book)
     if not os.path.isdir(final_dir):
         return f"《{book}》还没有成品目录（outputs/final/{book}）。"
     exts = {"mp3": (".mp3",), "srt": (".srt",), "lrc": (".lrc",),
