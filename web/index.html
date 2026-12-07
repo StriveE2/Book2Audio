@@ -1846,8 +1846,8 @@ function voicesMetricsHtml() {
   const all = state.voiceBook === 'all';
   return '<div class="metrics" style="grid-template-columns:repeat(4,1fr)">' +
     metric('音色总数', String(list.length), all ? 'cast.json 全局' : '《' + state.voiceBook + '》用到的角色') +
-    metric('男声', String(male), '全部音色') +
-    metric('女声', String(female), '全部音色') +
+    metric('男声', String(male), '当前筛选') +
+    metric('女声', String(female), '当前筛选') +
     metric('已实测 F0', String(measured), '已生成过音色') +
     '</div>';
 }
@@ -3613,7 +3613,9 @@ function applyState(d) {
       reconstructed: !!j.reconstructed
     }));
   }
-  if (Array.isArray(d.voices) && d.voices.length) {
+  // 注意：这里不能加 d.voices.length 判空——清空数据时接口返回空数组，
+  // 加了判空就会跳过更新，界面永远保留旧数据（这个 bug 让「清除所有数据」看起来没生效）。
+  if (Array.isArray(d.voices)) {
     TOTAL_VOICES = d.voices.length;
     VOICES = d.voices.map(v => ({
       role: v.role, gender: v.gender, age: v.age,

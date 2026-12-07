@@ -131,7 +131,27 @@ def make_fixture():
         json.dumps({"自检甲": {"f0": 180.0, "ok": True}}, ensure_ascii=False))
 
 
+    # 音色规格也要有内容，否则音色库是空的，相关断言测不到东西
+    cfg_path = P.CAST_FILE
+    cfg_bak = cfg_path + ".selftest"
+    if os.path.exists(cfg_path):
+        shutil.copyfile(cfg_path, cfg_bak)
+    with io.open(cfg_path, "w", encoding="utf-8") as fh:
+        json.dump({"voices": [
+            {"role": "自检甲", "gender": "male", "age": "30",
+             "target_f0": [110, 140], "instruct": "自检用", "sample": "自检文本"},
+            {"role": "自检外部", "gender": "female", "age": "25",
+             "target_f0": [200, 240], "instruct": "不属于任何书", "sample": "自检文本"},
+        ]}, fh, ensure_ascii=False, indent=1)
+
 def remove_fixture():
+    # 还原音色规格
+    cfg_path = P.CAST_FILE
+    cfg_bak = cfg_path + ".selftest"
+    if os.path.exists(cfg_bak):
+        shutil.move(cfg_bak, cfg_path)
+    elif os.path.exists(cfg_path):
+        os.remove(cfg_path)
     for p in (os.path.join(P.BOOKS_DIR, FIXTURE_BOOK),
               os.path.join(P.SCRIPTS_DIR, FIXTURE_BOOK),
               os.path.join(P.FINAL_DIR, FIXTURE_BOOK),

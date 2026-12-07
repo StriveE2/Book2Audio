@@ -185,6 +185,13 @@ function check(name, ok, detail) {
   check('删除意图带明细节清单', !!(del && del.items && del.items.length));
   check('删书带成品选项', !!(del && del.option && del.option.key === 'with_final'));
 
+  // 清空数据后前端必须真的清空：曾经的 bug 是空数组时不更新，界面保留旧数据
+  vm.runInContext("applyState({voices: [], books: [], jobs: []})", sandbox);
+  const nv = vm.runInContext("VOICES.length", sandbox);
+  const nb = vm.runInContext("BOOKS.length", sandbox);
+  check("空数据能清空界面", nv === 0 && nb === 0,
+        "voices=" + nv + " books=" + nb);
+
   const fail = checks.filter(c => !c.ok);
   checks.forEach(c => {
     console.log('  ' + (c.ok ? 'PASS' : 'FAIL') + ' ' + c.name + (c.detail ? '  ' + c.detail : ''));
