@@ -165,6 +165,7 @@ function check(name, ok, detail) {
   const settings = S.viewSettings ? S.viewSettings() : '';
   check('设置页有回收站区块', settings.indexOf('回收站') > -1);
   check('设置页有目录结构区块', settings.indexOf('目录结构') > -1);
+  check('设置页有清除所有数据入口', settings.indexOf('data-act="open-reset"') > -1);
   check('设置页有清空回收站入口', settings.indexOf('data-act="trash-empty"') > -1);
 
   // 回收站要有独立入口，不能只藏在设置页里

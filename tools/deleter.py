@@ -112,37 +112,58 @@ def apply_actions(actions, mode, kind, label):
 
     if mode == "purge":
         removed = []
+        failed = []
         for act in live:
             path = act[1]
-            if act[0] == "move":
-                if os.path.isdir(path):
-                    shutil.rmtree(path)
+            try:
+                if act[0] == "move":
+                    if os.path.isdir(path):
+                        shutil.rmtree(path)
+                    else:
+                        os.remove(path)
                 else:
-                    os.remove(path)
-            else:
-                _write_json(path, act[3])
+                    _write_json(path, act[3])
+            except OSError as exc:
+                # 文件被别的进程占着（Windows 0x20）就跳过这一项，
+                # 不能因为一个文件占用就让整批清除失败
+                failed.append({"rel": rel_path(path), "error": repr(exc)})
+                continue
             removed.append(rel_path(path))
-        return True, "已永久删除 %d 项" % len(removed), {"removed": removed}
+        msg = "已永久删除 %d 项" % len(removed)
+        if failed:
+            msg += "；%d 项没删掉（文件被占用）" % len(failed)
+        return True, msg, {"removed": removed, "failed": failed}
 
     entry_id = time.strftime("%Y%m%d_%H%M%S") + "_" + os.urandom(3).hex()
     entry_dir = os.path.join(TRASH_DIR, entry_id)
     os.makedirs(os.path.join(entry_dir, "files"), exist_ok=True)
     meta = {"id": entry_id, "kind": kind, "label": label,
             "created": time.strftime("%Y-%m-%d %H:%M:%S"), "items": []}
+    failed = []
     for act in live:
         path = act[1]
         rel = rel_path(path)
         dest = os.path.join(entry_dir, "files", *rel.split("/"))
         os.makedirs(os.path.dirname(dest), exist_ok=True)
-        if act[0] == "move":
-            shutil.move(path, dest)
-            meta["items"].append({"rel": rel, "op": "move"})
-        else:
-            shutil.copy2(path, dest)
-            meta["items"].append({"rel": rel, "op": "edit"})
-            _write_json(path, act[3])
+        try:
+            if act[0] == "move":
+                shutil.move(path, dest)
+                meta["items"].append({"rel": rel, "op": "move"})
+            else:
+                shutil.copy2(path, dest)
+                meta["items"].append({"rel": rel, "op": "edit"})
+                _write_json(path, act[3])
+        except OSError as exc:
+            # 被占用的文件跳过，不能因为一个就让整批失败
+            failed.append({"rel": rel, "error": repr(exc)})
+    if not meta["items"]:
+        shutil.rmtree(entry_dir, ignore_errors=True)
+        return False, "没有可移动的内容%s" % ("（%d 项被占用）" % len(failed) if failed else ""), None
     _write_json(os.path.join(entry_dir, "meta.json"), meta)
-    return True, "已移到回收站", {"entry": meta}
+    msg = "已移到回收站"
+    if failed:
+        msg += "；%d 项没移动（文件被占用）" % len(failed)
+    return True, msg, {"entry": meta, "failed": failed}
 
 
 # ------------------------------------------------------------------ 回收站

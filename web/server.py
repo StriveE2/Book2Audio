@@ -1600,6 +1600,108 @@ _FOLDER_KINDS = {
 }
 
 
+def reset_preview():
+    """清除前给用户看一眼会清掉多少东西。"""
+    def count(path, only_dirs=False):
+        if not os.path.isdir(path):
+            return 0
+        n = 0
+        for name in os.listdir(path):
+            if name == ".gitkeep":
+                continue
+            full = os.path.join(path, name)
+            if only_dirs and not os.path.isdir(full):
+                continue
+            n += 1
+        return n
+
+    def deep_files(path):
+        n = 0
+        if not os.path.isdir(path):
+            return 0
+        for _b, _d, fs in os.walk(path):
+            n += len(fs)
+        return n
+
+    return {
+        "books": count(P.BOOKS_DIR),
+        "scripts": count(P.SCRIPTS_DIR),
+        "final": deep_files(os.path.join(P.OUTPUTS, "final")),
+        "audiobook": deep_files(os.path.join(P.OUTPUTS, "qwen_audiobook")),
+        "cast": deep_files(os.path.join(P.OUTPUTS, "cast")),
+        "bgm": deep_files(os.path.join(P.OUTPUTS, "bgm")),
+        "state": count(P.STATE_DIR),
+        "jobs": count(P.JOBS_DIR),
+        "logs": count(P.LOGS),
+        "trash": count(P.TRASH_DIR),
+        "specs": len((M.load_json(P.CAST_FILE, {}) or {}).get("voices") or []),
+    }
+
+
+def handle_reset(body):
+    """清除所有数据，回到初始状态。
+
+    清掉的东西全部移到回收站（一个 reset 条目），可以在回收站里整体恢复——
+    「一键清空」最怕的就是点错了没回头路。
+    保留 data/llm.json 等配置与 envs/models/python 环境。
+    """
+    targets = []
+
+    def add_dir(path, keep=(".gitkeep",)):
+        if not os.path.isdir(path):
+            return
+        for name in sorted(os.listdir(path)):
+            if name not in keep:
+                targets.append(os.path.join(path, name))
+
+    def add_file(path):
+        if os.path.isfile(path):
+            targets.append(path)
+
+    add_dir(P.BOOKS_DIR)                       # 书稿与选角计划
+    add_dir(P.SCRIPTS_DIR)                     # 标注剧本
+    for sub in ("final", "qwen_audiobook", "cast", "bgm"):
+        add_dir(os.path.join(P.OUTPUTS, sub))  # 成品 / 章节产物 / 音色 / BGM
+    add_dir(P.STATE_DIR)                       # 进度
+    add_dir(P.JOBS_DIR)                        # 任务记录
+    add_dir(P.LOGS, keep=(".gitkeep", "server.err.log", "server.out.log"))
+    for sub in ("audio", "emotion", "speaker"):
+        add_dir(os.path.join(P.VOICES_DIR, sub))
+    add_dir(os.path.join(ROOT, "samples"))
+    if body.get("with_specs"):
+        add_file(P.CAST_FILE)                  # 音色规格默认保留，勾选才清
+
+    # 回收站里之前删掉的东西单独挪到归档：不能往回收站自己里面搬
+    # （目标是它的子目录，shutil.move 会直接报错）。
+    archived = []
+    if os.path.isdir(P.TRASH_DIR):
+        reset_id = time.strftime("%Y%m%d_%H%M%S")
+        arc = os.path.join(P.ARCHIVE_DIR, "reset_" + reset_id)
+        for name in sorted(os.listdir(P.TRASH_DIR)):
+            src = os.path.join(P.TRASH_DIR, name)
+            dst = os.path.join(arc, name)
+            try:
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                shutil.move(src, dst)
+                archived.append(name)
+            except OSError as exc:
+                log("回收站条目 %s 归档失败：%r" % (name, exc))
+
+    if not targets:
+        return False, "没有可清除的数据（已经是初始状态）", None
+    acts = [D.move_action(t) for t in targets]
+    ok, msg, info = D.apply_actions(acts, "trash", "reset", "清除所有数据")
+    if not ok:
+        return False, msg, None
+    log("清除所有数据：%d 项已移入回收站" % len(targets))
+    failed = (info or {}).get("failed") or []
+    msg = "已清除 %d 项，全部移入回收站（可整体恢复）" % len(targets)
+    if failed:
+        msg += "；%d 项被文件占用没清掉" % len(failed)
+    return True, msg, {
+        "count": len(targets), "entry": (info or {}).get("entry"), "failed": failed}
+
+
 def handle_open_folder(body):
     """在文件管理器里打开目录。"""
     kind = str(body.get("kind") or "").strip()
@@ -1812,6 +1914,9 @@ class Handler(BaseHTTPRequestHandler):
             if path.startswith("/api/alerts"):
                 self._json(alerts_payload())
                 return
+            if path.startswith("/api/reset/preview"):
+                self._json({"ok": True, "preview": reset_preview()})
+                return
             if path.startswith("/api/trash"):
                 # 顺手清掉超过保留期的条目，回收站不能无限涨
                 D.trash_purge_expired()
@@ -2004,6 +2109,11 @@ class Handler(BaseHTTPRequestHandler):
                 n = D.trash_purge_all(ids)
                 self._json({"ok": True, "message": "已清空回收站（%d 项）" % n,
                             "info": {"purged": n}})
+                return
+            if path == "/api/reset":
+                ok, msg, info = handle_reset(body)
+                self._json({"ok": True, "message": msg, "info": info or {}} if ok
+                           else {"ok": False, "error": msg})
                 return
             if path == "/api/open-folder":
                 ok, msg, info = handle_open_folder(body)

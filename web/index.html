@@ -732,6 +732,30 @@ input[type=range]::-webkit-slider-thumb{
   </div>
 </div>
 
+<!-- 清除所有数据 -->
+<div class="modal-mask" id="resetMask">
+  <div class="modal">
+    <div class="modal-head">
+      <h3>清除所有数据</h3>
+      <p>回到系统初始状态 · 内容会移入回收站，可以整体恢复</p>
+    </div>
+    <div class="modal-body">
+      <div class="note err" style="margin-bottom:12px">
+        这会清掉你在这个项目里做过的所有东西。配置（LLM Key）与运行环境不受影响。
+      </div>
+      <ul class="del-list" id="resetItems"></ul>
+      <label class="del-opt" style="margin-top:11px">
+        <input type="checkbox" id="resetSpecs">
+        <span>连<b>音色规格</b>一起清（data\cast.json 里的角色设计，勾了就没了）</span>
+      </label>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" data-act="close-reset">取消</button>
+      <button class="btn btn-danger" data-act="do-reset">清除所有数据</button>
+    </div>
+  </div>
+</div>
+
 <!-- 播放条 -->
 <div class="playbar" id="playbar">
   <div class="pb-info">
@@ -1156,6 +1180,40 @@ function delBtn(act, attrs, title) {
 }
 
 /* ---------------- 回收站 ---------------- */
+const RESET_ROWS = [
+  ['books', '书稿与选角计划', '本'],
+  ['scripts', '标注剧本', '个'],
+  ['final', '成品 mp3/srt/lrc', '个'],
+  ['audiobook', '章节中间产物', '个'],
+  ['cast', '音色文件', '个'],
+  ['bgm', 'BGM 素材', '个'],
+  ['state', '章节进度', '个'],
+  ['jobs', '任务记录', '条'],
+  ['logs', '运行日志与告警', '个'],
+  ['trash', '回收站里的内容', '项'],
+];
+
+async function openReset() {
+  let pv = {};
+  try {
+    const r = await fetch('/api/reset/preview', {cache: 'no-store'});
+    if (r.ok) pv = (await r.json()).preview || {};
+  } catch (e) { /* 拿不到就显示 0 */ }
+  $('resetItems').innerHTML = RESET_ROWS.map(r =>
+    '<li>' + escAttr(r[1]) + '：' + (pv[r[0]] || 0) + ' ' + r[2] + '</li>').join('');
+  const flag = $('resetSpecs');
+  if (flag) flag.checked = false;
+  $('resetMask').classList.add('on');
+}
+async function doReset() {
+  const flag = $('resetSpecs');
+  const withSpecs = !!(flag && flag.checked);
+  $('resetMask').classList.remove('on');
+  const r = await postJSON('/api/reset', {with_specs: withSpecs});
+  if (!r.ok) { toast(r.error || '清除失败'); return; }
+  toast(r.message || '已清除');
+  await reloadAll();
+}
 function viewTrash() {
   return '<div class="page">' +
     '<div class="page-head"><div><h1>回收站</h1>' +
@@ -2434,6 +2492,19 @@ function viewSettings() {
       '</div>' +
     '</div>' +
 
+    /* ---- 危险操作 ---- */
+    '<div class="panel" style="margin-bottom:12px">' +
+      '<div class="panel-head"><span class="panel-title">危险操作</span>' +
+      '<span class="spacer"></span>' +
+      '<span class="badge err">不可撤销的批量删除</span></div>' +
+      '<div class="panel-body">' +
+        '<div class="note err" style="margin-bottom:12px">' +
+        '「清除所有数据」会把书稿、成品、音色、任务记录、日志全部清掉，回到系统初始状态。' +
+        '清掉的内容会移入回收站，<b>可以整体恢复</b>；配置（LLM Key）与运行环境不受影响。</div>' +
+        '<button class="btn btn-danger" data-act="open-reset">清除所有数据</button>' +
+      '</div>' +
+    '</div>' +
+
     /* ---- 目录结构 ---- */
     '<div class="panel" style="margin-bottom:12px">' +
       '<div class="panel-head"><span class="panel-title">目录结构</span>' +
@@ -3067,6 +3138,18 @@ document.addEventListener('click', (e) => {
   }
   if (act === 'trash-empty') {
     trashEmpty();
+    return;
+  }
+  if (act === 'open-reset') {
+    openReset();
+    return;
+  }
+  if (act === 'close-reset') {
+    $('resetMask').classList.remove('on');
+    return;
+  }
+  if (act === 'do-reset') {
+    doReset();
     return;
   }
   if (act === 'open-folder') {

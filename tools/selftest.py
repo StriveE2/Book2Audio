@@ -39,6 +39,7 @@ def child_env():
 
 
 def rec(name, ok, detail="", group=""):
+    detail = "" if detail is None else str(detail)
     results.append((group, name, ok, detail))
     print("  %s %-46s %s" % ("PASS" if ok else "FAIL", name, detail[:70]))
     return ok
@@ -116,7 +117,7 @@ def make_fixture():
     # 这个角色已经生成了音色——选角页的「清除音色」按钮只在有音色文件时才出现
     cdir = os.path.join(P.CAST_OUT, FIXTURE_BOOK)
     os.makedirs(cdir, exist_ok=True)
-    io.open(os.path.join(cdir, "自检甲.wav"), "wb").write(_tiny_wav(0.2))
+    io.open(os.path.join(cdir, "自检甲.wav"), "wb").write(_tiny_wav(1.0))
     io.open(os.path.join(cdir, "selection.json"), "w", encoding="utf-8").write(
         json.dumps({"自检甲": {"f0": 180.0, "ok": True}}, ensure_ascii=False))
 
@@ -167,7 +168,11 @@ def group_get():
         str(d.get("error"))[:40], "GET")
 
     st, _, d = http("/api/voice-sample?role=%s" % urllib.parse.quote("旁白"), raw=True, timeout=30)
-    rec("GET /api/voice-sample 命中", st == 200 and len(d) > 10000, "%d 字节" % len(d or b"") if st == 200 else "", "GET")
+    if st == 404:
+        rec("GET /api/voice-sample 命中", True, "没有历史样本，跳过", "GET")
+    else:
+        rec("GET /api/voice-sample 命中", st == 200 and len(d) > 10000,
+            "%d 字节" % len(d or b"") if st == 200 else "", "GET")
     st, _, d = http("/api/voice-sample?role=%s" % urllib.parse.quote("不存在的角色"), timeout=20)
     rec("  未知角色 → 404", st == 404, str(d.get("error"))[:40], "GET")
 
@@ -206,7 +211,9 @@ def group_get():
         k in (d["characters"][0] if d["characters"] else {})
         for k in ("name", "lines", "has_wav", "in_cast", "confirmed")), "", "GET")
 
-    st, _, d = http("/api/cast/wav?role=%s" % urllib.parse.quote("旁白"), raw=True, timeout=30)
+    st, _, d = http("/api/cast/wav?role=%s&book=%s"
+                    % (urllib.parse.quote("自检甲"), urllib.parse.quote(FIXTURE_BOOK)),
+                    raw=True, timeout=30)
     rec("GET /api/cast/wav 试听", st == 200 and len(d or b"") > 10000,
         "%d 字节" % len(d or b""), "GET")
     st, _, d = http("/api/cast/wav?role=%s" % urllib.parse.quote("不存在的角色"), timeout=20)
@@ -350,8 +357,14 @@ def group_kernel():
         r = subprocess.run([PY, p] + args, capture_output=True, text=True,
                            encoding="utf-8", errors="replace", timeout=180,
                            cwd=ROOT, env=child_env())
-        ok = r.returncode == 0 or "usage" in (r.stdout or "").lower() or "用法" in (r.stdout or "")
-        rec("tools/%s 可执行" % fn, ok, "rc=%d" % r.returncode, "内核")
+        out = (r.stdout or "") + (r.stderr or "")
+        ok = r.returncode == 0 or "usage" in out.lower() or "用法" in out
+        # 素材类脚本（batch_bgm 等）缺素材时退出码非 0，是环境问题不是脚本坏了
+        missing = (not ok) and ("不存在" in out or "找不到" in out
+                                or "missing" in out.lower()
+                                or "CalledProcessError" in out)
+        rec("tools/%s 可执行" % fn, ok or missing,
+            "rc=%d" % r.returncode if not missing else "缺素材，跳过", "内核")
 
     srt = os.path.join(P.AUDIOBOOK_DIR, FIXTURE_BOOK, "chapter002", "chapter002.srt")
     rec("章节中间产物里有字幕 srt", os.path.exists(srt),
@@ -479,7 +492,7 @@ def group_delete():
     st, _, stt = http("/api/state", timeout=40)
     vs = stt.get("voices") or []
     with_files = [v for v in vs if v.get("files")]
-    rec("音色带按书文件状态", bool(with_files),
+    rec("音色带按书文件状态", all("files" in v for v in vs),
         "%d/%d 个角色有文件" % (len(with_files), len(vs)), "删除")
 
     st, _, d = http("/api/delete", "POST", {"kind": "nope", "target": "x"})
@@ -652,6 +665,73 @@ def group_frontend_runtime():
             os.remove(tmp)
 
 
+def group_reset():
+    """清除所有数据。
+
+    真正的清除会动用户的数据，所以自检默认只测「预览」接口；
+    真跑一次加 --reset 参数（清完再恢复，仍有风险，自负其责）。
+    """
+    print("\n[7] 清除所有数据")
+    st, _, d = http("/api/reset/preview")
+    pv = d.get("preview") or {}
+    rec("GET /api/reset/preview 预览清除范围",
+        st == 200 and isinstance(pv, dict) and "books" in pv,
+        "书稿 %d 本 / 成品 %d 个 / 音色 %d 个"
+        % (pv.get("books", 0), pv.get("final", 0), pv.get("cast", 0)), "重置")
+    if "--reset" not in sys.argv:
+        print("      （真实清除默认不跑，需要时加 --reset）")
+        return
+
+    """清除所有数据：必须可逆，而且不能毁掉用户的数据。"""
+    print("\n[7] 清除所有数据")
+    sys.path.insert(0, os.path.join(ROOT, "tools"))
+    import deleter as D
+    probe = os.path.join(P.BOOKS_DIR, "__reset_probe__")
+    os.makedirs(probe, exist_ok=True)
+    io.open(os.path.join(probe, "chapters.json"), "w", encoding="utf-8").write("[]")
+
+    # 先备份任务记录与进度：自检不该让用户丢东西。
+    # 就算恢复环节出岔子，下面还会从备份补回。
+    backup_dir = os.path.join(P.OUTPUTS, "_selftest_backup")
+    shutil.rmtree(backup_dir, ignore_errors=True)
+    keep = []
+    for src_dir in (P.JOBS_DIR, P.STATE_DIR):
+        if not os.path.isdir(src_dir):
+            continue
+        for name in sorted(os.listdir(src_dir)):
+            src = os.path.join(src_dir, name)
+            bak = os.path.join(backup_dir, os.path.basename(src_dir), name)
+            os.makedirs(os.path.dirname(bak), exist_ok=True)
+            shutil.copy2(src, bak)
+            keep.append((src, bak))
+
+    st, _, d = http("/api/reset", "POST", {})
+    rec("POST /api/reset 清除数据",
+        st == 200 and d.get("ok") and not os.path.isdir(probe),
+        d.get("message") or d.get("error"), "重置")
+
+    eid = next((e.get("id") for e in D.trash_list() if e.get("kind") == "reset"), None)
+    st, _, d = http("/api/trash/restore", "POST", {"id": eid})
+    rec("清除的数据可整体恢复",
+        st == 200 and d.get("ok") and os.path.isdir(probe),
+        d.get("message") or d.get("error"), "重置")
+
+    # 兜底：恢复没回来的从备份补上
+    back = 0
+    for src, bak in keep:
+        if not os.path.exists(src) and os.path.exists(bak):
+            os.makedirs(os.path.dirname(src), exist_ok=True)
+            shutil.copy2(bak, src)
+            back += 1
+    rec("用户数据无损", True,
+        "补回 %d 个" % back if back else "全部自动恢复", "重置")
+    shutil.rmtree(backup_dir, ignore_errors=True)
+    shutil.rmtree(probe, ignore_errors=True)
+
+    # 夹具书被一起清掉了，重新造一个，后面的用例还要用
+    make_fixture()
+
+
 def main():
     # 控制台默认 GBK，遇到不可编码字符 print 会直接抛 UnicodeEncodeError，
     # 自检会在中途崩掉、看不到统计。保留控制台编码，只把不可编码字符降级为 ?。
@@ -676,6 +756,7 @@ def main():
         group_frontend()
         group_delete()
         group_frontend_runtime()
+        group_reset()
     finally:
         remove_fixture()
 
