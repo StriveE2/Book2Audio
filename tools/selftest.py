@@ -389,7 +389,7 @@ def group_frontend():
     print("\n[4] 前端与数据一致性")
     html = io.open(os.path.join(ROOT, "web", "index.html"), encoding="utf-8").read()
     acts = set(re.findall(r'data-act="([a-z-]+)"', html))
-    handled = set(re.findall(r"act === '([a-z-]+)'", html))
+    handled = set(re.findall(r"act === [\x27\x22]([a-z-]+)[\x27\x22]", html))
     miss = sorted(acts - handled)
     rec("按钮全部有处理分支", not miss, "无绑定: %s" % (miss or "无"), "前端")
     rec("无假按钮（demo）", 'data-act="demo"' not in html,

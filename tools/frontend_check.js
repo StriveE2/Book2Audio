@@ -158,6 +158,8 @@ function check(name, ok, detail) {
 
   const cast = S.viewCast ? S.viewCast() : '';
   check('选角页有清除音色入口', cast.indexOf('data-act="del-cast"') > -1);
+  check('音色库有克隆音色入口', voices.indexOf('data-act="open-clone"') > -1);
+  check('选角页有从已有音色选用', cast.indexOf('data-act="cast-assign"') > -1);
 
   // 回收站有内容时才显示「清空回收站」按钮，先塞一条再渲染
   vm.runInContext('TRASH = [{id:"t1",label:"测试条目",created:"2026-12-07 10:00:00",' +

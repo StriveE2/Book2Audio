@@ -1702,6 +1702,139 @@ def handle_reset(body):
         "count": len(targets), "entry": (info or {}).get("entry"), "failed": failed}
 
 
+_clone_job = {"proc": None, "started": None, "log": None, "role": "", "book": "",
+              "status": "", "error": ""}
+
+
+def start_clone(role, book, ref, ref_text):
+    """启动一次声音克隆（后台进程，GPU 占用大不能阻塞 HTTP）。"""
+    global _clone_job
+    proc = _clone_job.get("proc")
+    if proc and proc.poll() is None:
+        return False, "已经有一个克隆任务在跑", None
+    if not role or "/" in role or "\\" in role or ".." in role:
+        return False, "角色名不合法", None
+    if not ref or not os.path.isfile(ref):
+        return False, "参考音频不存在", None
+    if not (ref_text or "").strip():
+        return False, "必须填参考文本（参考音频里念的那句话）", None
+
+    log_dir = os.path.join(P.LOGS, "jobs")
+    os.makedirs(log_dir, exist_ok=True)
+    log_path = os.path.join(log_dir, "clone_%s_%s.log"
+                            % (role, time.strftime("%Y%m%d_%H%M%S")))
+    cmd = [sys.executable, os.path.join(P.TOOLS, "clone_voice.py"),
+           "--role", role, "--ref", ref, "--ref-text", ref_text]
+    if book:
+        cmd += ["--book", book]
+    env = child_env()
+    try:
+        with open(log_path, "ab", buffering=0) as fh:
+            p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=fh,
+                                 stderr=fh, cwd=ROOT, env=env, close_fds=True)
+    except Exception as exc:
+        return False, "启动失败：%r" % (exc,), None
+    _clone_job.update({"proc": p, "started": time.strftime("%Y-%m-%d %H:%M:%S"),
+                       "log": log_path, "role": role, "book": book,
+                       "status": "running", "error": ""})
+    log("开始克隆音色 %s（参考 %s）" % (role, os.path.basename(ref)))
+    return True, "已开始克隆", {"pid": p.pid, "role": role, "book": book}
+
+
+def clone_status():
+    p = _clone_job.get("proc")
+    running = bool(p and p.poll() is None)
+    lines = M.log_tail(_clone_job.get("log"), 60) if _clone_job.get("log") else []
+    return {
+        "running": running,
+        "role": _clone_job.get("role") or "",
+        "book": _clone_job.get("book") or "",
+        "started": _clone_job.get("started") or "",
+        "exit": None if running else (p.returncode if p else None),
+        "error": _clone_job.get("error") or "",
+        "lines": clean_log_lines(lines)[-12:],
+    }
+
+
+def available_voices():
+    """可供选角页直接使用的音色：所有书目录下的 wav（标注来自哪本书）。"""
+    out = []
+    if not os.path.isdir(P.CAST_OUT):
+        return out
+    for name in sorted(os.listdir(P.CAST_OUT)):
+        if name.startswith("."):
+            continue
+        folder = os.path.join(P.CAST_OUT, name)
+        if not os.path.isdir(folder):
+            continue
+        sel = M.load_json(os.path.join(folder, "selection.json"), {}) or {}
+        for f in sorted(os.listdir(folder)):
+            if not f.lower().endswith(".wav"):
+                continue
+            role = os.path.splitext(f)[0]
+            try:
+                size = os.path.getsize(os.path.join(folder, f))
+            except OSError:
+                continue
+            s = sel.get(role) if isinstance(sel, dict) else None
+            out.append({"role": role, "book": name, "size": size,
+                        "f0": (s or {}).get("f0") if isinstance(s, dict) else None})
+    return out
+
+
+def assign_voice(book, role, src_book, src_role):
+    """把已有音色指给某本书的某个角色（复制文件 + 登记规格）。"""
+    src = os.path.join(P.CAST_OUT, src_book, src_role + ".wav")
+    if not os.path.isfile(src):
+        return False, "源音色文件不存在", None
+    dst_dir = os.path.join(P.CAST_OUT, book)
+    os.makedirs(dst_dir, exist_ok=True)
+    dst = os.path.join(dst_dir, role + ".wav")
+    try:
+        shutil.copy2(src, dst)
+    except OSError as exc:
+        return False, "复制失败：%r" % (exc,), None
+
+    # 规格跟着走：目标角色没有规格时，抄一份源的
+    try:
+        with open(P.CAST_FILE, encoding="utf-8") as fh:
+            cfg = json.load(fh)
+    except (OSError, ValueError):
+        cfg = {}
+    voices = cfg.get("voices") if isinstance(cfg, dict) else None
+    if not isinstance(voices, list):
+        voices = []
+    if not any(isinstance(v, dict) and v.get("role") == role for v in voices):
+        for v in voices:
+            if isinstance(v, dict) and v.get("role") == src_role:
+                import copy
+                voices.append(copy.deepcopy(v))
+                voices[-1]["role"] = role
+                break
+        cfg["voices"] = voices
+        tmp = P.CAST_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(cfg, fh, ensure_ascii=False, indent=1)
+        os.replace(tmp, P.CAST_FILE)
+
+    # 实测记录也跟着走
+    src_sel = M.load_json(os.path.join(P.CAST_OUT, src_book, "selection.json"), {}) or {}
+    s = src_sel.get(src_role)
+    if isinstance(s, dict):
+        dst_sel_path = os.path.join(dst_dir, "selection.json")
+        dst_sel = M.load_json(dst_sel_path, {}) or {}
+        if not isinstance(dst_sel, dict):
+            dst_sel = {}
+        dst_sel[role] = s
+        tmp = dst_sel_path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(dst_sel, fh, ensure_ascii=False, indent=1)
+        os.replace(tmp, dst_sel_path)
+    log("音色指派：%s ← %s/%s" % (book + "/" + role, src_book, src_role))
+    return True, "已把《%s》的%s音色指给《%s》的%s" % (src_book, src_role, book, role), {
+        "book": book, "role": role, "path": dst}
+
+
 def handle_open_folder(body):
     """在文件管理器里打开目录。"""
     kind = str(body.get("kind") or "").strip()
@@ -1785,6 +1918,58 @@ class Handler(BaseHTTPRequestHandler):
             return json.loads(raw.decode("utf-8") or "{}")
         except Exception:
             return {}
+
+    def _handle_clone_upload(self):
+        """/api/cast/clone —— multipart：file（参考 wav）+ role + book + ref_text。"""
+        ctype = self.headers.get("Content-Type") or ""
+        m = re.search(r'boundary=(?:"([^"]+)"|([^;]+))', ctype)
+        if "multipart/form-data" not in ctype or not m:
+            self._json({"ok": False, "error": "需要 multipart/form-data"}, 400)
+            return
+        boundary = (m.group(1) or m.group(2)).strip().encode("utf-8")
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            n = 0
+        if n <= 0:
+            self._json({"ok": False, "error": "请求体为空"}, 400)
+            return
+        if n > 100 * 1024 * 1024:
+            self._json({"ok": False, "error": "参考音频超过 100 MB"}, 400)
+            return
+
+        body = self.rfile.read(n)
+        filename, payload = "", b""
+        fields = {"role": "", "book": "", "ref_text": ""}
+        for field, fname, data in parse_multipart(body, boundary):
+            if field == "file" and fname is not None:
+                filename, payload = fname, data
+            elif field in fields:
+                fields[field] = data.decode("utf-8", "replace").strip()
+        if not filename or not payload:
+            self._json({"ok": False, "error": "没有收到参考音频（字段名应为 file）"}, 400)
+            return
+        if not filename.lower().endswith(".wav"):
+            self._json({"ok": False, "error": "参考音频只支持 .wav"}, 400)
+            return
+
+        # 参考音频留档：同一个参考可能要给多个角色用
+        refs = os.path.join(P.VOICES_DIR, "refs")
+        os.makedirs(refs, exist_ok=True)
+        stamp = time.strftime("%Y%m%d_%H%M%S")
+        safe_role = re.sub(r'[\\/:*?"<>|]', "_", fields["role"] or "ref")
+        ref_path = os.path.join(refs, "%s_%s_%s" % (stamp, safe_role,
+                                                   os.path.basename(filename)))
+        with open(ref_path, "wb") as fh:
+            fh.write(payload)
+
+        ok, msg, info = start_clone(fields["role"], fields["book"], ref_path,
+                                    fields["ref_text"])
+        if not ok:
+            self._json({"ok": False, "error": msg}, 400)
+            return
+        self._json({"ok": True, "message": msg, "info": info or {},
+                    "ref": os.path.relpath(ref_path, ROOT)})
 
     def _handle_import(self):
         """/api/import —— multipart 上传，字段 file（文件）+ book（书名，可省）。"""
@@ -1943,6 +2128,12 @@ class Handler(BaseHTTPRequestHandler):
             if path.startswith("/api/cast/build"):
                 self._json({"ok": True, "status": cast_build_status()})
                 return
+            if path.startswith("/api/cast/clone/status"):
+                self._json({"ok": True, "status": clone_status()})
+                return
+            if path.startswith("/api/cast/avail"):
+                self._json({"ok": True, "voices": available_voices()})
+                return
             if path.startswith("/api/cast"):
                 q = urlparse(self.path).query
                 params = dict(p.split("=", 1) for p in q.split("&") if "=" in p)
@@ -1989,6 +2180,9 @@ class Handler(BaseHTTPRequestHandler):
         # 上传接口要吃原始字节流，必须先于 _body() 处理（那个会把 stream 读完）
         if path == "/api/import":
             self._handle_import()
+            return
+        if path == "/api/cast/clone":
+            self._handle_clone_upload()
             return
         body = self._body()
         try:
@@ -2068,6 +2262,15 @@ class Handler(BaseHTTPRequestHandler):
                                             book=str(body.get("book") or "").strip())
                 self._json({"ok": True, "info": info} if ok
                            else {"ok": False, "error": info}, 200 if ok else 400)
+                return
+            if path == "/api/cast/assign":
+                ok, msg, info = assign_voice(
+                    str(body.get("book") or "").strip(),
+                    str(body.get("role") or "").strip(),
+                    str(body.get("src_book") or "").strip(),
+                    str(body.get("src_role") or "").strip())
+                self._json({"ok": True, "message": msg, "info": info or {}} if ok
+                           else {"ok": False, "error": msg}, 200 if ok else 400)
                 return
             if path == "/api/jobs/stop":
                 job_id = (body.get("job_id") or "").strip()

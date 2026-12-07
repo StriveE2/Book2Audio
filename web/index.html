@@ -756,6 +756,38 @@ input[type=range]::-webkit-slider-thumb{
   </div>
 </div>
 
+<div class="modal-mask" id="cloneMask">
+  <div class="modal">
+    <div class="modal-head">
+      <h3>克隆音色</h3>
+      <p>用一段真实录音克隆出角色的声音</p>
+    </div>
+    <div class="modal-body">
+      <div class="field">
+        <label>角色名</label>
+        <input class="input" id="clRole" placeholder="例：旁白 / 秦先生" />
+      </div>
+      <div class="field">
+        <label>归属书目</label>
+        <select class="select" id="clBook"></select>
+      </div>
+      <div class="field">
+        <label>参考音频（.wav，10 秒左右清晰人声）</label>
+        <input class="input" type="file" id="clFile" accept=".wav" />
+      </div>
+      <div class="field">
+        <label>参考文本</label>
+        <textarea class="input" id="clText" rows="3" placeholder="参考音频里这个人念的原文"></textarea>
+        <div class="hint">合成时靠这段文字固化克隆提示，填错口型会对不上</div>
+      </div>
+      <div id="clResult"></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" data-act="close-clone">取消</button>
+      <button class="btn btn-primary" data-act="do-clone">开始克隆</button>
+    </div>
+  </div>
+</div>
 <!-- 播放条 -->
 <div class="playbar" id="playbar">
   <div class="pb-info">
@@ -1180,6 +1212,83 @@ function delBtn(act, attrs, title) {
 }
 
 /* ---------------- 回收站 ---------------- */
+/* ---------------- 声音克隆 ---------------- */
+let AVAIL_VOICES = [];
+
+async function loadAvailVoices() {
+  try {
+    const r = await fetch("/api/cast/avail", {cache: "no-store"});
+    if (r.ok) AVAIL_VOICES = (await r.json()).voices || [];
+  } catch (e) { AVAIL_VOICES = []; }
+}
+
+function openClone() {
+  $("clBook").innerHTML = "<option value=\"\">（不指定书）</option>" +
+    BOOKS.map(b => "<option" + (b.id === state.book ? " selected" : "") + ">" +
+                  escAttr(b.id) + "</option>").join("");
+  $("clResult").innerHTML = "";
+  $("cloneMask").classList.add("on");
+}
+
+async function doClone() {
+  const role = ($("clRole").value || "").trim();
+  const book = $("clBook").value || "";
+  const text = ($("clText").value || "").trim();
+  const file = $("clFile").files[0];
+  if (!role) { toast("填角色名"); return; }
+  if (!text) { toast("填参考文本"); return; }
+  if (!file) { toast("选参考音频"); return; }
+  const fd = new FormData();
+  fd.append("file", file);
+  fd.append("role", role);
+  fd.append("book", book);
+  fd.append("ref_text", text);
+  $("clResult").innerHTML = "<div class=\"test-result\"><div class=\"r1\">上传并启动克隆…模型加载要十几秒</div></div>";
+  try {
+    const r = await fetch("/api/cast/clone", {method: "POST", body: fd});
+    const d = await r.json();
+    if (!d.ok) {
+      $("clResult").innerHTML = "<div class=\"test-result err\"><div class=\"r1\">" +
+        escAttr(d.error || "启动失败") + "</div></div>";
+      return;
+    }
+    toast("已开始克隆：" + role);
+    pollClone();
+  } catch (e) {
+    $("clResult").innerHTML = "<div class=\"test-result err\"><div class=\"r1\">" +
+      escAttr(String(e)) + "</div></div>";
+  }
+}
+async function pollClone() {
+  let st = null;
+  try {
+    st = await (await fetch("/api/cast/clone/status", {cache: "no-store"})).json();
+  } catch (e) { return; }
+  const s = (st && st.status) || {};
+  if (s.running) {
+    $("clResult").innerHTML = "<div class=\"test-result\"><div class=\"r1\"><i class=\"dot busy\"></i>正在克隆 " +
+      escAttr(s.role || "") + "…</div></div>";
+    setTimeout(pollClone, 2000);
+    return;
+  }
+  const ok = s.exit === 0;
+  $("clResult").innerHTML = "<div class=\"test-result " + (ok ? "ok" : "err") + "\"><div class=\"r1\">" +
+    (ok ? "克隆完成" : "克隆失败（退出码 " + s.exit + "）") + "</div>" +
+    "<div class=\"r2\">" + (s.lines || []).slice(-3).map(escAttr).join("<br>") + "</div></div>";
+  if (ok) { await loadAvailVoices(); await reloadAll(); }
+}
+
+async function assignVoiceToRole() {
+  const name = (($("vPick") || {}).value || "").trim();
+  if (!name) { toast("先选一个音色"); return; }
+  const hit = AVAIL_VOICES.find(v => v.role === name && v.book === CAST.book) ||
+              AVAIL_VOICES.find(v => v.role === name);
+  if (!hit) { toast("没有找到这个音色"); return; }
+  const r = await postJSON("/api/cast/assign", {
+    book: CAST.book, role: CAST_SEL, src_book: hit.book, src_role: hit.role});
+  toast(r.ok ? r.message : (r.error || "指派失败"));
+  if (r.ok) { await loadAvailVoices(); await loadCast(CAST.book); render(); }
+}
 const RESET_ROWS = [
   ['books', '书稿与选角计划', '本'],
   ['scripts', '标注剧本', '个'],
@@ -1801,7 +1910,7 @@ function viewVoices() {
     '<div class="spacer"></div>' + reloadBtn() +
     '<button class="btn" data-act="open-folder" data-kind="cast" data-name="' +
     escAttr(state.voiceBook === 'all' ? '' : state.voiceBook) + '">打开音色目录</button>' +
-    '</div>' +
+    '<button class="btn btn-primary" data-act="open-clone">克隆音色</button>' +    '</div>' +
     '<div class="book-switch" id="voicesBooks">' + voicesBooksHtml() + '</div>' +
     '<div id="voicesMetrics">' + voicesMetricsHtml() + '</div>' +
     '<div class="section-title">' + (state.voiceBook === 'all' ? '全部角色' : '《' + state.voiceBook + '》的角色') +
@@ -2227,6 +2336,15 @@ function castDetail() {
         '<input class="input" id="vHi" type="number" min="60" max="400" value="' + escAttr(hi) + '"></label>' +
       '</div>' +
       '<div class="form-actions">' +
+      '<label class="field" style="margin-bottom:10px"><span style="display:block;font-size:11.5px;font-weight:600;color:var(--ink-2);margin-bottom:6px">从已有音色选用</span>' +
+      '<div style="display:flex;gap:7px">' +
+      '<input class="input" id="vPick" list="vPickList" placeholder="搜索角色名">' +
+      '<datalist id="vPickList">' +
+      AVAIL_VOICES.map(v => '<option value="' + escAttr(v.role) + '">' +
+                          escAttr(v.book) + '</option>').join("") +
+      '</datalist>' +
+      '<button class="btn" data-act="cast-assign">选用</button></div>' +
+      '<div class="hint">从已有音色里挑一个直接用，不用重新生成</div></label>' +
         '<button class="btn" data-act="cast-save-voice">保存设计</button>' +
         '<button class="btn btn-ghost" data-act="cast-fill">按性别年龄填描述</button>' +
         '<span class="spacer"></span>' +
@@ -3138,6 +3256,22 @@ document.addEventListener('click', (e) => {
   }
   if (act === 'trash-empty') {
     trashEmpty();
+    return;
+  }
+  if (act === "open-clone") {
+    openClone();
+    return;
+  }
+  if (act === "close-clone") {
+    $("cloneMask").classList.remove("on");
+    return;
+  }
+  if (act === "do-clone") {
+    doClone();
+    return;
+  }
+  if (act === "cast-assign") {
+    assignVoiceToRole();
     return;
   }
   if (act === 'open-reset') {
