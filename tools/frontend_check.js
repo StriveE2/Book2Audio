@@ -159,6 +159,12 @@ function check(name, ok, detail) {
   check('设置页有回收站区块', settings.indexOf('回收站') > -1);
   check('设置页有清空回收站入口', settings.indexOf('data-act="trash-empty"') > -1);
 
+  // 回收站要有独立入口，不能只藏在设置页里
+  const page = fs.readFileSync(path.join(ROOT, 'web', 'index.html'), 'utf8');
+  check('侧栏有回收站入口', page.indexOf('data-view="trash"') > -1);
+  const trashView = S.viewTrash ? S.viewTrash() : '';
+  check('回收站视图能渲染', trashView.indexOf('回收站') > -1);
+
   const del = S.delIntent ? S.delIntent('book', '测试书') : null;
   check('删除意图带明细节清单', !!(del && del.items && del.items.length));
   check('删书带成品选项', !!(del && del.option && del.option.key === 'with_final'));

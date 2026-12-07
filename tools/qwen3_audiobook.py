@@ -42,6 +42,8 @@ from build_audiobook import parse_script, ScriptError  # noqa: E402,F401
 
 BASE_DIR = os.path.join(AUDIOBOOK_ROOT, "models", "Qwen3-TTS", "Qwen3-TTS-12Hz-1.7B-Base")
 CAST_OUT = os.path.join(AUDIOBOOK_ROOT, "outputs", "cast")
+# 当前合成的书名。参考音色按书存放（outputs/cast/<书名>/），这里决定去哪找。
+BOOK = ""
 DEFAULT_ROLE = "旁白"
 # 旁白用清朗版（125Hz），文本与其参考音频必须一致
 NARRATOR_VARIANT = "旁白_b_清朗"
@@ -135,14 +137,47 @@ class UndefinedRole(Exception):
         super().__init__("未定义音色的角色：" + ", ".join(roles))
 
 
-def narrator_spec():
-    path = os.path.join(CAST_OUT, NARRATOR_VARIANT + ".wav")
+def find_cast_wav(role, book=""):
+    """参考音色文件的查找顺序：
+
+      1. outputs/cast/<书名>/<角色>.wav   这本书自己的（按书存放）
+      2. outputs/cast/<角色>.wav          旧结构，兼容存量
+      3. outputs/cast/*/<角色>.wav        别的书目录里的同一份（跨书共用角色）
+      4. outputs/_archive/cast_flat/     迁移前的归档
+
+    找不到就返回第一个应该存在的路径，交给调用方报错——
+    报错信息里要写清楚去哪儿看。
+    """
+    book = book or BOOK
+    first = os.path.join(CAST_OUT, book, role + ".wav") if book \
+        else os.path.join(CAST_OUT, role + ".wav")
+    cands = []
+    if book:
+        cands.append(os.path.join(CAST_OUT, book, role + ".wav"))
+    cands.append(os.path.join(CAST_OUT, role + ".wav"))
+    if os.path.isdir(CAST_OUT):
+        for name in sorted(os.listdir(CAST_OUT)):
+            if name.startswith("."):
+                continue
+            p = os.path.join(CAST_OUT, name, role + ".wav")
+            if os.path.isfile(p):
+                cands.append(p)
+    cands.append(os.path.join(AUDIOBOOK_ROOT, "outputs", "_archive", "cast_flat",
+                              role + ".wav"))
+    for c in cands:
+        if os.path.isfile(c):
+            return c
+    return first
+
+
+def narrator_spec(book=""):
+    path = find_cast_wav(NARRATOR_VARIANT, book)
     if not os.path.exists(path):
         raise RuntimeError(f"旁白音色文件缺失：{path}")
     return path, NARRATOR_TEXT
 
 
-def ref_spec(role, cast, allow_fallback=False):
+def ref_spec(role, cast, allow_fallback=False, book=""):
     """返回 (参考音频路径, 参考文本)。
 
     关键约束：cast.json 里有定义、但对应 wav 不存在时，**直接报错**。
@@ -150,13 +185,13 @@ def ref_spec(role, cast, allow_fallback=False):
     而日志里一点痕迹都没有。
     """
     if role in (NARRATOR_VARIANT, DEFAULT_ROLE):
-        return narrator_spec()
+        return narrator_spec(book)
     item = cast.get(role)
-    path = os.path.join(CAST_OUT, role + ".wav")
+    path = find_cast_wav(role, book)
     if item is None:
         if allow_fallback:
             log(f"  [WARN] 角色「{role}」未登记，按 --allow-fallback 借用旁白音色")
-            return narrator_spec()
+            return narrator_spec(book)
         raise UndefinedRole([role])
     if not os.path.exists(path):
         raise RuntimeError(
@@ -263,7 +298,7 @@ def ensure_prompts(model, prompts, roles, cast, allow_fallback=False):
     """按需固化克隆提示，跨章复用。"""
     todo = [r for r in ([NARRATOR_VARIANT] + list(roles)) if r not in prompts]
     for role in todo:
-        path, text = ref_spec(role, cast, allow_fallback)
+        path, text = ref_spec(role, cast, allow_fallback, BOOK)
         audio, sr = read_wav(path)
         audio = to_rate(audio, sr)
         t1 = time.time()
@@ -345,8 +380,8 @@ def synthesize_chapter(model, prompts, cast, script_path, out_dir, args):
         text = ln.speech_text
         if not text.strip():
             continue
-        ref_path = os.path.join(CAST_OUT, (NARRATOR_VARIANT if role_key == NARRATOR_VARIANT
-                                           else role_key) + ".wav")
+        ref_path = find_cast_wav(NARRATOR_VARIANT if role_key == NARRATOR_VARIANT
+                                 else role_key, BOOK)
         vfp = voice_fingerprint(ref_path) if os.path.exists(ref_path) else "narr"
         key = hashlib.sha1(
             f"{text}|{role_key}|{ln.duration_factor}|{vfp}".encode("utf-8")).hexdigest()[:16]
@@ -583,12 +618,18 @@ def main():
                          "（实测 200 字一段时排比句会被一口气念完）")
     ap.add_argument("--allow-fallback", action="store_true",
                     help="允许未登记角色借用旁白音色（默认禁止）")
+    ap.add_argument("--book", default="",
+                    help="书名。参考音色按书存放（outputs/cast/<书名>/），"
+                         "决定从哪个目录找音色文件")
     ap.add_argument("--no-trim", action="store_true",
                     help="不裁剪段首尾静音（默认裁剪，使段间停顿等于标点规则值）")
     ap.add_argument("--tempo", type=float, default=1.0,
                     help="整体语速倍率，1.0 原速，0.9 表示放慢到九成（音高不变）；"
                          "哲理、严肃类文本建议 0.88–0.92")
     args = ap.parse_args()
+
+    global BOOK
+    BOOK = (args.book or "").strip()
 
     if args.serve:
         serve(args)

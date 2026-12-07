@@ -224,18 +224,38 @@ def job_payload(job):
 
 
 def _selection_f0():
-    """outputs/cast/selection.json 里是 build_cast 实测并择优的基频，比设计区间更能说明成品。"""
-    sel = M.load_json(os.path.join(CAST_OUT, "selection.json"), {}) or {}
-    return sel if isinstance(sel, dict) else {}
+    """实测并择优的基频，比设计区间更能说明成品。
+
+    selection.json 现在按书存（outputs/cast/<书名>/selection.json），
+    旧结构（根目录一份）仍然认，这里合并。
+    """
+    out = {}
+
+    def _merge(sel):
+        if not isinstance(sel, dict):
+            return
+        for role, v in sel.items():
+            if isinstance(v, dict) and role not in out:
+                out[role] = v
+
+    if os.path.isdir(CAST_OUT):
+        for name in sorted(os.listdir(CAST_OUT)):
+            p = os.path.join(CAST_OUT, name)
+            if os.path.isdir(p):
+                _merge(M.load_json(os.path.join(p, "selection.json"), {}) or {})
+    _merge(M.load_json(os.path.join(CAST_OUT, "selection.json"), {}) or {})
+    return out
 
 
 def voices_payload(limit=54):
     cast = M.load_json(CAST_FILE, {}) or {}
     sel = _selection_f0()
+    wavs = cast_wav_info()
     out = []
     for v in (cast.get("voices") or [])[:limit]:
         role = v.get("role")
         m = sel.get(role) or {}
+        slot = (wavs or {}).get(role) or {}
         out.append({
             "role": role,
             "gender": v.get("gender"),
@@ -245,6 +265,10 @@ def voices_payload(limit=54):
             "f0_ok": m.get("ok") if isinstance(m, dict) else None,
             "instruct": v.get("instruct") or "",
             "sample": v.get("sample") or "",
+            # 每个角色在哪些书目录里有音色文件、文件多大、什么时候生成的。
+            # 资源管理器里手动删掉文件后，前端刷新要立刻看得出「文件没了」。
+            "files": slot.get("books") or {},
+            "has_file": bool((slot.get("books") or {}) or slot.get("flat")),
         })
     return out
 
@@ -986,25 +1010,96 @@ def save_cast(cfg):
 
 
 def cast_wav_info():
-    """角色 → 参考音色状态。selection.json 里有实测 F0，有了就直接展示，不必重算。"""
+    """角色 → 参考音色状态，按书分组。
+
+    目录结构：outputs/cast/<书名>/<角色>.wav，每本书一份、互不影响。
+    同一角色在多本书里都会各存一份，删哪本书的不影响另一本——
+    资源管理器里按书管理，比 50 多个 wav 挤在一个目录里清楚得多。
+
+    selection.json 也按书存（<书名>/selection.json），里面是实测并择优的基频。
+    旧结构（outputs/cast/<角色>.wav、outputs/cast/selection.json）仍然认，
+    存量迁移前的文件不会突然「消失」。
+
+    返回 {角色: {"books": {书名: {size, mtime, f0, ok}}, "flat": {...}}}
+    """
     out = {}
+
+    def _add(role, book, path):
+        try:
+            st = os.stat(path)
+        except OSError:
+            return
+        slot = out.setdefault(role, {"books": {}, "flat": {}})
+        rec = {
+            "size": st.st_size,
+            "mtime": time.strftime("%Y-%m-%d %H:%M", time.localtime(st.st_mtime)),
+        }
+        slot["books"][book] = rec
+
     if os.path.isdir(CAST_OUT):
-        for name in os.listdir(CAST_OUT):
-            if name.lower().endswith(".wav"):
-                p = os.path.join(CAST_OUT, name)
-                try:
-                    out[os.path.splitext(name)[0]] = {
-                        "size": os.path.getsize(p),
-                        "mtime": time.strftime("%Y-%m-%d %H:%M", time.localtime(os.path.getmtime(p))),
-                    }
-                except OSError:
-                    pass
+        for name in sorted(os.listdir(CAST_OUT)):
+            p = os.path.join(CAST_OUT, name)
+            if os.path.isdir(p):
+                if name.startswith("."):
+                    # .gitkeep 之类的目录：里面放的是被 gitignore 的历史文件，不是书
+                    continue
+                book = name
+                sel = M.load_json(os.path.join(p, "selection.json"), {}) or {}
+                for f in sorted(os.listdir(p)):
+                    if not f.lower().endswith(".wav"):
+                        continue
+                    role = os.path.splitext(f)[0]
+                    _add(role, book, os.path.join(p, f))
+                    s = sel.get(role)
+                    if isinstance(s, dict):
+                        out[role]["books"][book]["f0"] = s.get("f0")
+                        out[role]["books"][book]["ok"] = s.get("ok")
+            elif name.lower().endswith(".wav"):
+                # 旧结构：outputs/cast/<角色>.wav
+                role = os.path.splitext(name)[0]
+                _add(role, "", p)
     sel = M.load_json(os.path.join(CAST_OUT, "selection.json"), {}) or {}
     for role, v in sel.items():
         if role in out and isinstance(v, dict):
-            out[role]["f0"] = v.get("f0")
-            out[role]["ok"] = v.get("ok")
+            out[role]["flat"]["f0"] = v.get("f0")
+            out[role]["flat"]["ok"] = v.get("ok")
     return out
+
+
+def wav_of(wavs, role, book=""):
+    """取某本书里某角色的音色状态。
+
+    先看这本书自己的目录；没有就退回旧结构和其他书——
+    存量文件还没迁移、或这个角色是跨书共用时，合成不能因此断掉。
+    """
+    slot = (wavs or {}).get(role) or {}
+    books = slot.get("books") or {}
+    if book and book in books:
+        return books[book]
+    if slot.get("flat"):
+        return slot["flat"]
+    for b in sorted(books):
+        if books[b].get("size"):
+            return books[b]
+    return {}
+
+
+def cast_wav_path(role, book=""):
+    """参考音色文件的实际路径。试听和合成都要用同一套查找规则。"""
+    for cand in ([os.path.join(CAST_OUT, book, role + ".wav")] if book else []) + \
+                 [os.path.join(CAST_OUT, role + ".wav"),
+                  os.path.join(ROOT, "outputs", "_archive", "cast_flat", role + ".wav")]:
+        if cand and os.path.isfile(cand):
+            return cand
+    if os.path.isdir(CAST_OUT) and book:
+        for name in sorted(os.listdir(CAST_OUT)):
+            if name.startswith("."):
+                continue
+            p = os.path.join(CAST_OUT, name, role + ".wav")
+            if os.path.isfile(p):
+                return p
+    return os.path.join(CAST_OUT, book, role + ".wav") if book \
+        else os.path.join(CAST_OUT, role + ".wav")
 
 
 def script_role_counts(book):
@@ -1054,7 +1149,7 @@ def cast_payload(book):
             continue
         p = plan.get(role) or {}
         v = voices.get(role)
-        w = wavs.get(role) or {}
+        w = wav_of(wavs, role, name)
         rows.append({
             "name": role,
             "mention": c.get("mention") or 0,
@@ -1079,7 +1174,7 @@ def cast_payload(book):
     for role, n in spoken.items():
         if role not in known and role not in ("旁白",):
             v = voices.get(role)
-            w = wavs.get(role) or {}
+            w = wav_of(wavs, role, name)
             rows.append({
                 "name": role, "mention": 0, "speech": 0, "chapters": 0, "lines": n,
                 "gender": (v or {}).get("gender") or "", "age": (v or {}).get("age") or "",
@@ -1095,7 +1190,7 @@ def cast_payload(book):
         if role in known or not isinstance(p, dict):
             continue
         v = voices.get(role)
-        w = wavs.get(role) or {}
+        w = wav_of(wavs, role, name)
         rows.append({
             "name": role, "mention": 0, "speech": 0, "chapters": 0,
             "lines": spoken.get(role, 0),
@@ -1177,7 +1272,7 @@ def cast_build_status():
     }
 
 
-def start_cast_build(roles, takes=4, seed=1000):
+def start_cast_build(roles, takes=4, seed=1000, book=""):
     if not roles:
         return False, "没有选中角色"
     proc = _cast_build.get("proc")
@@ -1196,6 +1291,9 @@ def start_cast_build(roles, takes=4, seed=1000):
     cmd = [sys.executable, os.path.join(ROOT, "tools", "build_cast.py"),
            "--takes", str(takes), "--seed", str(seed),
            "--only", ",".join(roles)]
+    if book:
+        # 音色按书存放：生成到 outputs/cast/<书名>/
+        cmd += ["--book", safe_book_name(book)]
     env = child_env()
     try:
         with open(log_path, "ab", buffering=0) as fh:
@@ -1280,14 +1378,28 @@ def _plan_book(name, with_final=False):
     return "《%s》" % name, acts, detail
 
 
+def _cast_book_dirs():
+    """outputs/cast 下按书目分的子目录。"""
+    if not os.path.isdir(CAST_OUT):
+        return []
+    return [os.path.join(CAST_OUT, n) for n in sorted(os.listdir(CAST_OUT))
+            if not n.startswith(".") and os.path.isdir(os.path.join(CAST_OUT, n))]
+
+
 def _plan_voice(role):
-    """删一个音色：规格、已生成的参考音色、历史样本一起清，彻底重做这个角色。"""
+    """删一个音色：规格、各书目录里的参考音色、历史样本一起清，彻底重做这个角色。"""
     acts = [
         D.edit_action(CAST_FILE, lambda cfg: _without_voice(cfg, role)),
-        D.move_action(os.path.join(CAST_OUT, role + ".wav")),
-        D.edit_action(os.path.join(CAST_OUT, "selection.json"),
-                      lambda sel: _without_key(sel, role)),
     ]
+    # 各书目录下的参考音色与实测记录
+    for d in _cast_book_dirs():
+        acts.append(D.move_action(os.path.join(d, role + ".wav")))
+        acts.append(D.edit_action(os.path.join(d, "selection.json"),
+                                  lambda sel, r=role: _without_key(sel, r)))
+    # 旧结构
+    acts.append(D.move_action(os.path.join(CAST_OUT, role + ".wav")))
+    acts.append(D.edit_action(os.path.join(CAST_OUT, "selection.json"),
+                              lambda sel, r=role: _without_key(sel, r)))
     # 历史样本：data/voices/audio/<角色>-<hash>.wav
     audio_dir = os.path.join(ROOT, "data", "voices", "audio")
     if os.path.isdir(audio_dir):
@@ -1303,23 +1415,31 @@ def _plan_voice(role):
                     p, lambda plan, r=role: _drop_role_from_plan(plan, r)))
     return role, acts, [
         "音色规格：data\\cast.json 里的「%s」" % role,
-        "参考音色：outputs\\cast\\%s.wav" % role,
+        "参考音色：outputs\\cast\\<书名>\\%s.wav（各书目录）" % role,
         "历史样本：data\\voices\\audio\\%s-*.wav" % role,
         "其他书里该角色的音色确认会作废，需重新生成",
     ]
 
 
 def _plan_cast(book, role):
-    """选角页清除音色：只删已生成的参考音色，规格保留，可直接重新生成。"""
-    acts = [
-        D.move_action(os.path.join(CAST_OUT, role + ".wav")),
-        D.edit_action(os.path.join(CAST_OUT, "selection.json"),
-                      lambda sel: _without_key(sel, role)),
-        D.edit_action(plan_path(book),
-                      lambda plan: _drop_role_from_plan(plan, role)),
-    ]
+    """选角页清除音色：删掉已生成的参考音色，规格保留，可直接重新生成。
+
+    规格是全局共享的，同一个角色在多本书里各有一份音色文件；
+    只删一本书的，其他书还在，重新生成时又会被回退用到旧文件，
+    等于没清干净——所以这里把所有书目录里的这份都清掉。
+    """
+    acts = []
+    for d in _cast_book_dirs():
+        acts.append(D.move_action(os.path.join(d, role + ".wav")))
+        acts.append(D.edit_action(os.path.join(d, "selection.json"),
+                                  lambda sel, r=role: _without_key(sel, r)))
+    acts.append(D.move_action(os.path.join(CAST_OUT, role + ".wav")))
+    acts.append(D.edit_action(os.path.join(CAST_OUT, "selection.json"),
+                              lambda sel, r=role: _without_key(sel, r)))
+    acts.append(D.edit_action(plan_path(book),
+                              lambda plan: _drop_role_from_plan(plan, role)))
     return "%s / %s" % (book, role), acts, [
-        "参考音色：outputs\\cast\\%s.wav" % role,
+        "参考音色：outputs\\cast\\<书名>\\%s.wav（各书目录）" % role,
         "音色设计（描述与基频区间）保留，可直接重新生成",
     ]
 
@@ -1433,7 +1553,8 @@ def handle_delete(body):
 # 各模块的「打开文件夹」白名单：前端只传种类和名字，路径由后端拼，避免越界
 _FOLDER_KINDS = {
     "book": lambda name: os.path.join("data", "books", safe_book_name(name)),
-    "cast": lambda name: os.path.join("outputs", "cast"),
+    "cast": (lambda name: os.path.join("outputs", "cast", safe_book_name(name))
+             if name else os.path.join("outputs", "cast")),
     "final": lambda name: os.path.join("outputs", "final", safe_book_name(name)),
     "jobs": lambda name: os.path.join("logs", "jobs"),
     "scripts": lambda name: os.path.join("scripts", safe_book_name(name)),
@@ -1661,15 +1782,16 @@ class Handler(BaseHTTPRequestHandler):
                             "keep_days": D.TRASH_KEEP_DAYS})
                 return
             if path.startswith("/api/cast/wav"):
-                # 合成真正吃的是 outputs/cast/<角色>.wav，试听必须听这一份，
+                # 合成真正吃的是 outputs/cast/<书名>/<角色>.wav，试听必须听这一份，
                 # 不能用 data/voices/audio 里的历史样本（那里只有 23 个，容易听错）
                 q = urlparse(self.path).query
                 params = dict(p.split("=", 1) for p in q.split("&") if "=" in p)
                 role = unquote(params.get("role", "")).strip()
+                book = unquote(params.get("book", "")).strip()
                 if not role or "/" in role or "\\" in role or ".." in role:
                     self._json({"ok": False, "error": "角色名不合法"}, 400)
                     return
-                hit = os.path.join(CAST_OUT, role + ".wav")
+                hit = cast_wav_path(role, safe_book_name(book) if book else "")
                 if not os.path.isfile(hit):
                     self._json({"ok": False, "error": "还没有生成这个角色的音色"}, 404)
                     return
@@ -1799,7 +1921,8 @@ class Handler(BaseHTTPRequestHandler):
                 if isinstance(roles, str):
                     roles = [r.strip() for r in roles.split(",") if r.strip()]
                 roles = [str(r).strip() for r in (roles or []) if str(r).strip()]
-                ok, info = start_cast_build(roles, body.get("takes") or 4)
+                ok, info = start_cast_build(roles, body.get("takes") or 4,
+                                            book=str(body.get("book") or "").strip())
                 self._json({"ok": True, "info": info} if ok
                            else {"ok": False, "error": info}, 200 if ok else 400)
                 return

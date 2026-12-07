@@ -60,10 +60,15 @@ def main():
     ap.add_argument("--takes", type=int, default=4, help="每个角色生成几个候选")
     ap.add_argument("--seed", type=int, default=1000, help="基准随机种子")
     ap.add_argument("--only", default="", help="只处理指定角色，逗号分隔")
+    ap.add_argument("--book", default="",
+                    help="书名。音色按书存放，生成到 outputs\\cast\\<书名>\\；"
+                         "不填则生成到 outputs\\cast\\ 根目录（旧结构）")
     args = ap.parse_args()
     only = {s.strip() for s in args.only.split(",") if s.strip()}
 
-    os.makedirs(CAST_OUT, exist_ok=True)
+    # 音色按书存放：每本书一个目录，资源管理器里一眼看清哪本书有哪些音色
+    out_dir = os.path.join(CAST_OUT, args.book.strip()) if args.book.strip() else CAST_OUT
+    os.makedirs(out_dir, exist_ok=True)
     cast = json.load(open(CAST_PATH, encoding="utf-8"))
     model = load_model(DESIGN_DIR)
 
@@ -89,7 +94,7 @@ def main():
             if best is None or score < best[0]:
                 best = (score, k, f0, arr, sr)
 
-        save_wav(os.path.join(CAST_OUT, role + ".wav"), best[3], best[4])
+        save_wav(os.path.join(out_dir, role + ".wav"), best[3], best[4])
         ok = lo <= best[2] <= hi
         chosen[role] = {"take": best[1], "f0": round(best[2], 1), "ok": ok}
         readings_s = "/".join(f"{r:.0f}" for r in readings)
@@ -101,7 +106,7 @@ def main():
     if miss:
         print("未落区间的角色（需改描述或增加 take）：", ", ".join(miss))
 
-    sel_path = os.path.join(CAST_OUT, "selection.json")
+    sel_path = os.path.join(out_dir, "selection.json")
     prev = {}
     if os.path.exists(sel_path):
         try:
@@ -111,7 +116,7 @@ def main():
     prev.update(chosen)
     with open(sel_path, "w", encoding="utf-8") as f:
         json.dump(prev, f, ensure_ascii=False, indent=2)
-    print(f"输出目录: {CAST_OUT}")
+    print(f"输出目录: {out_dir}")
     return 0
 
 

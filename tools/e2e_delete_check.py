@@ -129,24 +129,42 @@ def main():
               os.path.isdir(final2) and snapshot(final2) == before)
 
     # ---------- 4. 音色（规格 + wav）----------
+    # 音色按书存放：outputs/cast/<书名>/<角色>.wav
     cast_dir = os.path.join(ROOT, "outputs", "cast")
-    roles = []
-    # 只挑「规格里有、wav 也在」的角色：只有遗留 wav 的历史角色不参与规格，
-    # 那种角色测不出 edit 类删除的恢复逻辑
     cfg_all = json.load(open(os.path.join(ROOT, "data", "cast.json"), encoding="utf-8"))
     spec_roles = [v.get("role") for v in cfg_all.get("voices") or []]
-    for r in spec_roles:
-        if os.path.exists(os.path.join(cast_dir, r + ".wav")):
-            roles.append(r)
-    role = roles[0] if roles else None
+    role, book_dir = None, None
+    for d in sorted(os.listdir(cast_dir)):
+        p = os.path.join(cast_dir, d)
+        if not os.path.isdir(p) or d.startswith("."):
+            continue
+        for r in spec_roles:
+            if os.path.exists(os.path.join(p, r + ".wav")):
+                role, book_dir = r, d
+                break
+        if role:
+            break
+
+    def _wavs_of(r):
+        """这个角色在各书目录里的 wav（外加旧结构根目录）。"""
+        hits = []
+        for d in sorted(os.listdir(cast_dir)):
+            p = os.path.join(cast_dir, d, r + ".wav")
+            if os.path.isfile(p):
+                hits.append(p)
+        flat = os.path.join(cast_dir, r + ".wav")
+        if os.path.isfile(flat):
+            hits.append(flat)
+        return hits
+
     if role:
-        wav = os.path.join(cast_dir, role + ".wav")
+        wav = os.path.join(cast_dir, book_dir, role + ".wav")
         cfg_path = os.path.join(ROOT, "data", "cast.json")
         cfg_before = sha(cfg_path)
-        sel_path = os.path.join(cast_dir, "selection.json")
+        sel_path = os.path.join(cast_dir, book_dir, "selection.json")
         sel_before = snapshot(sel_path)
         eid = do_delete("voice", role)
-        check("删音色：wav 消失", bool(eid) and not os.path.exists(wav))
+        check("删音色：wav 消失", bool(eid) and not _wavs_of(role))
         cfg = json.load(open(cfg_path, encoding="utf-8"))
         check("删音色：规格里摘掉了该角色",
               not any(v.get("role") == role for v in cfg.get("voices") or []))
@@ -157,16 +175,15 @@ def main():
 
     # ---------- 5. 选角清除音色（保留规格）----------
     if role:
-        wav = os.path.join(cast_dir, role + ".wav")
         cfg_path = os.path.join(ROOT, "data", "cast.json")
         cfg_before = sha(cfg_path)
-        eid = do_delete("cast", role, book="归途灯火")
-        check("清音色：wav 消失", bool(eid) and not os.path.exists(wav))
+        eid = do_delete("cast", role, book=book_dir)
+        check("清音色：wav 消失", bool(eid) and not _wavs_of(role))
         cfg = json.load(open(cfg_path, encoding="utf-8"))
         check("清音色：规格保留",
               any(v.get("role") == role for v in cfg.get("voices") or []))
         do_restore(eid)
-        check("清音色：wav 回来", os.path.exists(wav))
+        check("清音色：wav 回来", bool(_wavs_of(role)))
         check("清音色：规格未被动过", sha(cfg_path) == cfg_before)
 
     # ---------- 6. 任务记录 ----------
@@ -202,8 +219,9 @@ def main():
     eid = next((e.get("id") for e in D.trash_list()
                 if e.get("label") == "清空测试条目"), None)
     r = http("/api/trash/empty", "POST", {"ids": [eid]})
-    check("清空回收站（指定条目）",
-          bool(r.get("ok")) and not (http("/api/trash").get("entries") or []),
+    left = [e.get("id") for e in http("/api/trash").get("entries") or []]
+    # 只清自己造的那条：回收站里可能有用户自己删的东西，不该被测试顺手清掉
+    check("清空回收站（指定条目）", bool(r.get("ok")) and eid not in left,
           r.get("message"))
     shutil.rmtree(probe_dir, ignore_errors=True)
 

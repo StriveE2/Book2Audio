@@ -378,6 +378,20 @@ def group_delete():
         st == 200 and isinstance(d.get("entries"), list),
         "%d 条" % len(d.get("entries") or []), "删除")
 
+    # 音色按书存放：outputs/cast/<书名>/<角色>.wav
+    cast_dir = os.path.join(ROOT, "outputs", "cast")
+    book_dirs = [x for x in (os.listdir(cast_dir) if os.path.isdir(cast_dir) else [])
+                 if not x.startswith(".") and os.path.isdir(os.path.join(cast_dir, x))]
+    rec("音色按书目录存放", bool(book_dirs),
+        "、".join(book_dirs) if book_dirs else "没有书目录", "删除")
+
+    # 音色的文件状态要按书下发到前端，资源管理器里删掉文件后界面要能看出变化
+    st, _, stt = http("/api/state", timeout=40)
+    vs = stt.get("voices") or []
+    with_files = [v for v in vs if v.get("files")]
+    rec("音色带按书文件状态", bool(with_files),
+        "%d/%d 个角色有文件" % (len(with_files), len(vs)), "删除")
+
     st, _, d = http("/api/delete", "POST", {"kind": "nope", "target": "x"})
     rec("POST /api/delete 未知类型 → 拒绝", st == 200 and not d.get("ok"),
         d.get("error"), "删除")

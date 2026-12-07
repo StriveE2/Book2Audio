@@ -570,6 +570,10 @@ input[type=range]::-webkit-slider-thumb{
         <svg viewBox="0 0 20 20"><circle cx="7" cy="7" r="3"/><path d="M2.5 16.5c0-2.6 2-4.5 4.5-4.5s4.5 1.9 4.5 4.5"/><path d="M13 5.2a2.6 2.6 0 010 5M14.2 12.4c1.9.5 3.3 2 3.3 4.1"/></svg>
         <span>选角</span><span class="count" id="navCast">—</span>
       </button>
+      <button class="nav-item" data-view="trash">
+        <svg viewBox="0 0 20 20"><path d="M3.5 5.5h13M8 5.5V4h4v1.5M5.5 5.5l.8 10h7.4l.8-10"/></svg>
+        <span>回收站</span><span class="count" id="navTrash">0</span>
+      </button>
       <button class="nav-item" data-view="settings">
         <svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="2.5"/><path d="M10 2.8v1.9M10 15.3v1.9M2.8 10h1.9M15.3 10h1.9M4.9 4.9l1.3 1.3M13.8 13.8l1.3 1.3M15.1 4.9l-1.3 1.3M6.2 13.8l-1.3 1.3"/></svg>
         <span>设置</span>
@@ -1151,6 +1155,23 @@ function delBtn(act, attrs, title) {
     '<svg viewBox="0 0 20 20"><path d="M4.5 6h11M8 6V4.2h4V6M6 6l.8 9.3h6.4L14 6"/></svg></button>';
 }
 
+/* ---------------- 回收站 ---------------- */
+function viewTrash() {
+  return '<div class="page">' +
+    '<div class="page-head"><div><h1>回收站</h1>' +
+    '<p>删除时选「移到回收站」的东西放这儿 · 保留 ' + TRASH_KEEP_DAYS + ' 天，到期自动清理</p></div>' +
+    '<div class="spacer"></div>' + reloadBtn() +
+    (TRASH.length
+      ? '<button class="btn btn-danger" data-act="trash-empty">清空回收站</button>'
+      : '') +
+    '<button class="btn" data-act="open-folder" data-kind="trash" data-name="">打开目录</button></div>' +
+    '<div class="panel"><div class="panel-head"><span class="panel-title">共 ' + TRASH.length + ' 项</span>' +
+    '<span class="spacer"></span>' +
+    '<span style="font-size:10.5px;color:var(--ink-3)">outputs/_trash</span></div>' +
+    '<div class="panel-body">' + trashListHtml() + '</div></div>' +
+  '</div>';
+}
+
 function trashListHtml() {
   if (!TRASH.length) {
     return '<div class="note">回收站是空的。删除时选「移到回收站」的东西会先放到这儿，' +
@@ -1656,6 +1677,26 @@ function voicesMetricsHtml() {
     '</div>';
 }
 
+// 某个角色的音色文件现在在不在。
+// 音色按书存放（outputs/cast/<书名>/），所以要按当前选中的书来看：
+// 在资源管理器里手动删掉文件后，前端刷新要立刻显示「文件缺失」，而不是还装作有。
+function voiceFileState(v) {
+  const files = v.files || {};
+  const books = Object.keys(files).filter(b => files[b] && files[b].size);
+  const scope = state.voiceBook && state.voiceBook !== 'all' ? state.voiceBook : '';
+  if (scope) {
+    const own = files[scope];
+    if (own && own.size) return {ok: true, book: scope, rec: own};
+    if (books.length) {
+      return {ok: false, other: books[0],
+              text: '本书未生成（在《' + books[0] + '》有）'};
+    }
+    return {ok: false, missing: true, text: '未生成'};
+  }
+  if (books.length) return {ok: true, book: books[0], rec: files[books[0]]};
+  return {ok: false, missing: true, text: '未生成'};
+}
+
 function voicesGridHtml() {
   return pageItems('voices', voicesFiltered()).map(v => {
     const isM = v.gender === 'male';
@@ -1665,6 +1706,18 @@ function voicesGridHtml() {
       ? (' · 实测 ' + Math.round(v.f0_measured) + ' Hz' +
          (v.f0_ok === false ? '（偏离）' : ''))
       : '';
+    const fs2 = voiceFileState(v);
+    const playBtn = fs2.ok
+      ? '<button class="play-btn" data-act="play-voice" data-role="' + escAttr(v.role) +
+        '" data-book="' + escAttr(fs2.book || '') + '">' +
+        '<svg viewBox="0 0 10 10"><path d="M2 1l6 4-6 4z"/></svg></button>'
+      : '<button class="play-btn" disabled title="' +
+        escAttr(fs2.text || '未生成') + '：outputs\\cast\\<书名>\\ 下没有这个角色的 wav">' +
+        '<svg viewBox="0 0 10 10"><path d="M2 1l6 4-6 4z"/></svg></button>';
+    const stateNote = fs2.ok
+      ? '<span style="font-size:11px;color:var(--ink-3)">试听' + f0Note +
+        (fs2.book ? ' · ' + escAttr(fs2.book) : '') + '</span>'
+      : '<span style="font-size:11px;color:var(--err)">' + escAttr(fs2.text || '未生成') + '</span>';
     return '<div class="voice">' +
       '<div class="voice-top"><div class="avatar ' + (isM ? 'av-m' : 'av-f') + '">' + v.role[0] + '</div>' +
       '<div><div class="voice-name">' + v.role + '</div>' +
@@ -1673,9 +1726,7 @@ function voicesGridHtml() {
       delBtn('del-voice', 'data-role="' + escAttr(v.role) + '"', '删除这个音色') + '</div>' +
       '<div class="instruct">' + v.instruct + '</div>' +
       '<div class="f0"><div class="rail"></div><div class="span" style="left:' + a.toFixed(1) + '%;width:' + w.toFixed(1) + '%"></div></div>' +
-      '<div class="voice-foot"><button class="play-btn" data-act="play-voice" data-role="' + v.role + '">' +
-      '<svg viewBox="0 0 10 10"><path d="M2 1l6 4-6 4z"/></svg></button>' +
-      '<span style="font-size:11px;color:var(--ink-3)">试听' + f0Note + '</span>' +
+      '<div class="voice-foot">' + playBtn + stateNote +
       '</div></div>';
   }).join('');
 }
@@ -1690,7 +1741,8 @@ function viewVoices() {
   return '<div class="page">' +
     '<div class="page-head"><div><h1>音色库</h1><p>VoiceDesign 生成 · 覆盖 60–330 Hz · ' + scope + '</p></div>' +
     '<div class="spacer"></div>' + reloadBtn() +
-    '<button class="btn" data-act="open-folder" data-kind="cast" data-name="">打开音色目录</button>' +
+    '<button class="btn" data-act="open-folder" data-kind="cast" data-name="' +
+    escAttr(state.voiceBook === 'all' ? '' : state.voiceBook) + '">打开音色目录</button>' +
     '</div>' +
     '<div class="book-switch" id="voicesBooks">' + voicesBooksHtml() + '</div>' +
     '<div id="voicesMetrics">' + voicesMetricsHtml() + '</div>' +
@@ -2207,7 +2259,8 @@ function viewCast() {
     '<p>确认人物设定，为缺少音色的角色生成音色。人数来自解析统计，台词数来自已标注剧本</p></div>' +
     '<div class="spacer"></div>' + reloadBtn() +
     '<button class="btn" data-act="open-folder" data-kind="book" data-name="' + escAttr(CAST.book) + '">打开文件夹</button>' +
-    '<button class="btn" data-act="open-folder" data-kind="cast" data-name="">打开音色目录</button>' +
+    '<button class="btn" data-act="open-folder" data-kind="cast" data-name="' +
+    escAttr(CAST.book) + '">打开音色目录</button>' +
     '<button class="btn" data-act="cast-refresh">刷新</button></div>' +
     '<div class="book-switch">' + sw + '</div>' +
     '<div id="castMetrics">' + castMetricsHtml() + '</div>' +
@@ -2554,11 +2607,12 @@ function setPbIcon(on) {
 }
 
 /* ---------------- 渲染与路由 ---------------- */
-const VIEW_TITLE = {overview:'总览', books:'书目', jobs:'任务', voices:'音色库', outputs:'成品库', cast:'选角', settings:'设置'};
+const VIEW_TITLE = {overview:'总览', books:'书目', jobs:'任务', voices:'音色库', outputs:'成品库', cast:'选角', trash:'回收站', settings:'设置'};
 
 function render() {
   const map = {overview: viewOverview, books: viewBooks, jobs: viewJobs,
-               voices: viewVoices, outputs: viewOutputs, cast: viewCast, settings: viewSettings};
+               voices: viewVoices, outputs: viewOutputs, cast: viewCast,
+               trash: viewTrash, settings: viewSettings};
   $('root').innerHTML = (map[state.view] || viewOverview)();
 
   document.querySelectorAll('.nav-item').forEach(el =>
@@ -2587,6 +2641,9 @@ function render() {
   document.querySelectorAll('.nav-item .count').forEach((el, i) => {
     if (counts[i] != null) el.textContent = counts[i];
   });
+  // 回收站条目数单独更新（它在侧栏里的位置不影响上面的按序赋值）
+  const trashBadge = $('navTrash');
+  if (trashBadge) trashBadge.textContent = TRASH.length;
 
   // 侧栏显存条用 nvidia-smi 的实测值，不再写死
   const gpuInfo = SETTINGS && SETTINGS.system && SETTINGS.system.gpu;
@@ -3071,7 +3128,11 @@ document.addEventListener('click', (e) => {
     if (roles.length > 1 &&
         !window.confirm('将生成 ' + roles.length + ' 个角色的音色，预计 ' +
                         Math.ceil(roles.length * 1.5) + ' 分钟并独占 GPU。\n\n确定继续？')) return;
-    postJSON('/api/cast/build', {roles: roles, takes: 4}).then(async r => {
+    postJSON('/api/cast/build', {
+      roles: roles, takes: 4,
+      // 音色按书存放：生成到 outputs/cast/<书名>/
+      book: (CAST && CAST.book) || state.book
+    }).then(async r => {
       if (!r.ok) { toast('无法开始：' + (r.error || '')); return; }
       toast('已开始生成 ' + roles.length + ' 个角色的音色');
       await loadCastBuild();
@@ -3081,8 +3142,11 @@ document.addEventListener('click', (e) => {
   }
   if (act === 'cast-play') {
     if (!CAST_SEL) return;
-    showPlaybar(CAST_SEL + ' · 参考音色', 'outputs/cast/' + CAST_SEL + '.wav',
-                '/api/cast/wav?role=' + encodeURIComponent(CAST_SEL));
+    const bk = (CAST && CAST.book) || state.book;
+    showPlaybar(CAST_SEL + ' · 参考音色',
+                'outputs/cast/' + bk + '/' + CAST_SEL + '.wav',
+                '/api/cast/wav?role=' + encodeURIComponent(CAST_SEL) +
+                '&book=' + encodeURIComponent(bk));
     return;
   }
   if (act === 'cast-confirm-voice') {
@@ -3098,13 +3162,16 @@ document.addEventListener('click', (e) => {
 
   if (act === 'play-voice') {
     const role = el.dataset.role || '';
-    // 必须播 outputs/cast/<角色>.wav——那是合成真正吃的参考音色。
+    const book = el.dataset.book || '';
+    // 必须播 outputs/cast/<书名>/<角色>.wav——那是合成真正吃的参考音色。
     // 旧版走 data/voices/audio 的样本，那里只有 23 个历史文件，林深还是
     // 被否掉的旧版本，周大海干脆没有，听起来和成品对不上。
     const src = LIVE
-      ? ('/api/cast/wav?role=' + encodeURIComponent(role))
+      ? ('/api/cast/wav?role=' + encodeURIComponent(role) +
+         (book ? '&book=' + encodeURIComponent(book) : ''))
       : '';
-    showPlaybar(role + ' · 参考音色', 'outputs/cast/' + role + '.wav', src);
+    showPlaybar(role + ' · 参考音色',
+                'outputs/cast/' + (book ? book + '/' : '') + role + '.wav', src);
     return;
   }
 
@@ -3278,7 +3345,9 @@ function applyState(d) {
       role: v.role, gender: v.gender, age: v.age,
       f0: (v.f0 && v.f0.length === 2) ? v.f0 : [RANGE.min, RANGE.max],
       f0_measured: v.f0_measured || null, f0_ok: v.f0_ok,
-      instruct: v.instruct || '', lead: v.role === '旁白'
+      instruct: v.instruct || '', lead: v.role === '旁白',
+      // 音色文件按书存放：files[书名] = {size, mtime, f0, ok}
+      files: v.files || {}, has_file: !!v.has_file
     }));
   }
   META = d.meta || {};

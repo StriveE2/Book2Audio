@@ -242,6 +242,10 @@ class SynthWorker:
         cmd = [PY, SYNTH_PY, "--serve",
                "--max-line-chars", str(self.args.max_line_chars),
                "--tempo", f"{getattr(self.args, 'tempo', 1.0):g}"]
+        # 参考音色按书存放，worker 要知道去哪本书的目录里找
+        book = getattr(self.args, "book", "") or ""
+        if book:
+            cmd += ["--book", book]
         if self.args.allow_fallback:
             cmd.append("--allow-fallback")
         # worker 的 stdio 必须显式指定 UTF-8。
