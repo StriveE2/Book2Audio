@@ -596,6 +596,8 @@ input[type=range]::-webkit-slider-thumb{
       <div class="crumb" id="crumb"><b>总览</b></div>
       <div class="top-right">
         <span class="pill-live" id="enginePill"><i class="dot idle"></i>演示数据</span>
+        <span id="dataStamp" title="服务端最近一次生成数据的时刻；与当前时间差太多说明页面数据是旧的，刷新即可"
+              style="font-size:10.5px;color:var(--ink-3);font-variant-numeric:tabular-nums"></span>
         <button class="btn" data-act="reload" title="重新读取服务端数据">
           <svg viewBox="0 0 20 20"><path d="M3.6 10a6.4 6.4 0 0 1 10.9-4.5"/>
           <path d="M16.4 10a6.4 6.4 0 0 1-10.9 4.5"/>
@@ -2227,6 +2229,14 @@ async function loadCast(book) {
   await loadCastBuild();
   const badge = $('navCast');
   if (badge) badge.textContent = CAST && CAST.stats ? CAST.stats.missing : '—';
+
+  // 顶栏显示数据快照时刻：页面数据过期时一眼能看出来，不用猜
+  const stamp = $('dataStamp');
+  if (stamp) {
+    const at = ((META && META.generated_at) || '').slice(11, 16);
+    stamp.textContent = '数据 ' + (at || '—') +
+      ' · 音色 ' + VOICES.length + ' · 书 ' + BOOKS.length;
+  }
 }
 
 async function loadCastBuild() {
