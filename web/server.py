@@ -1893,6 +1893,8 @@ class Handler(BaseHTTPRequestHandler):
         length = end - start + 1
         self.send_response(206 if partial else 200)
         self.send_header("Content-Type", ctype)
+        # 前端是单文件应用，改完必须马上生效，不能让浏览器拿缓存的旧 JS
+        self.send_header("Cache-Control", "no-store, must-revalidate")
         self.send_header("Content-Length", str(length))
         self.send_header("Accept-Ranges", "bytes")
         if partial:

@@ -1870,6 +1870,13 @@ function voiceFileState(v) {
   return {ok: false, missing: true, text: '未生成'};
 }
 
+function emptyVoices() {
+  return '<div style="grid-column:1/-1;padding:44px 24px;text-align:center">' +
+    '<div style="font-size:13.5px;font-weight:640">还没有音色</div>' +
+    '<div style="font-size:12px;color:var(--ink-3);margin:7px auto 16px;max-width:470px;line-height:1.75">' +
+    '音色规格（角色的声音设计）还没建。点右上角「克隆音色」上传一段录音就能直接生成；' +
+    '导入书稿后到选角页也能批量生成。</div></div>';
+}
 function voicesGridHtml() {
   return pageItems('voices', voicesFiltered()).map(v => {
     const isM = v.gender === 'male';
@@ -1908,7 +1915,7 @@ function viewVoices() {
   const totalVoices = TOTAL_VOICES || VOICES.length;
   const list = voicesFiltered();
   const scope = (state.voiceBook === 'all')
-    ? '全部 ' + totalVoices + ' 个角色'
+    ? '全部 ' + list.length + ' 个角色'
     : '《' + state.voiceBook + '》用到的 ' + list.length + ' 个角色';
 
   return '<div class="page">' +
@@ -1922,9 +1929,7 @@ function viewVoices() {
     '<div class="section-title">' + (state.voiceBook === 'all' ? '全部角色' : '《' + state.voiceBook + '》的角色') +
     '<span class="spacer"></span>' +
     '<span style="font-weight:400;color:var(--ink-3);font-size:11px">共 ' + list.length + ' 个</span></div>' +
-    '<div class="voice-grid" id="voicesGrid">' + voicesGridHtml() + '</div>' +
-    '<div id="voicesPager">' + pagerHtml('voices', list.length, true) + '</div>' +
-    '<div class="note info" style="margin-top:12px">区间条是设计目标；「实测」是 build_cast 生成后择优的基频。年轻男声易系统性上漂至女声区，描述必须给具体身份锚点而非形容词。</div>' +
+    '<div class="voice-grid" id="voicesGrid">' +    (list.length ? voicesGridHtml() : emptyVoices()) + '</div>' +    '<div id="voicesPager">' +    (list.length ? pagerHtml('voices', list.length, true) : '') + '</div>' +    '<div class="note info" style="margin-top:12px">区间条是设计目标；「实测」是 build_cast 生成后择优的基频。年轻男声易系统性上漂至女声区，描述必须给具体身份锚点而非形容词。</div>' +
   '</div>';
 }
 
