@@ -170,19 +170,27 @@ def main():
         check("清音色：规格未被动过", sha(cfg_path) == cfg_before)
 
     # ---------- 6. 任务记录 ----------
+    # 用临时探针，不用真实任务记录：测试脚本不该动用户的历史。
+    # （早期版本这里删的是真实记录，某次恢复失败后被「清空回收站」永久清掉，
+    #   六条任务历史就这么没了。现在只碰自己造的探针。）
     jobs_dir = os.path.join(ROOT, "outputs", "_jobs")
-    jobs = [f[:-5] for f in sorted(os.listdir(jobs_dir)) if f.endswith(".json")]
-    if jobs:
-        jid = jobs[0]
-        jpath = os.path.join(jobs_dir, jid + ".json")
-        before = sha(jpath)
-        eid = do_delete("job", jid)
-        check("删任务：记录消失", bool(eid) and not os.path.exists(jpath))
-        do_restore(eid)
-        check("删任务：恢复后一致", os.path.exists(jpath) and sha(jpath) == before)
+    probe_job = os.path.join(jobs_dir, "__e2e_probe__.json")
+    with open(probe_job, "w", encoding="utf-8") as fh:
+        json.dump({"job_id": "__e2e_probe__", "book": "归途灯火", "pid": 0,
+                   "started": "2026-12-07 00:00:00", "status": "finished",
+                   "mode": "full", "log": "", "tempo": None, "force": False,
+                   "range": {"from": None, "to": None, "only": [1]}},
+                  fh, ensure_ascii=False)
+    before = sha(probe_job)
+    eid = do_delete("job", "__e2e_probe__")
+    check("删任务：记录消失", bool(eid) and not os.path.exists(probe_job))
+    do_restore(eid)
+    check("删任务：恢复后一致", os.path.exists(probe_job) and sha(probe_job) == before)
+    os.remove(probe_job)
 
-    # ---------- 回收站清空（走接口全清，和设置页的按钮同一条路径）----------
-    # 造一条临时条目来验证，不能拿真实数据试——清空是不可恢复的
+    # ---------- 回收站清空 ----------
+    # 只清自己造的那条（走 ids），不碰用户放在回收站里的东西。
+    # 「全清」是不可恢复的，不该由测试脚本替用户做主。
     sys.path.insert(0, os.path.join(ROOT, "tools"))
     import deleter as D
     probe_dir = os.path.join(ROOT, "outputs", "_e2e_probe")
@@ -190,9 +198,11 @@ def main():
     probe = os.path.join(probe_dir, "x.txt")
     with open(probe, "w", encoding="utf-8") as fh:
         fh.write("x")
-    D.apply_actions([D.move_action(probe)], "trash", "e2e", "全清测试条目")
-    r = http("/api/trash/empty", "POST", {})
-    check("清空回收站",
+    D.apply_actions([D.move_action(probe)], "trash", "e2e", "清空测试条目")
+    eid = next((e.get("id") for e in D.trash_list()
+                if e.get("label") == "清空测试条目"), None)
+    r = http("/api/trash/empty", "POST", {"ids": [eid]})
+    check("清空回收站（指定条目）",
           bool(r.get("ok")) and not (http("/api/trash").get("entries") or []),
           r.get("message"))
     shutil.rmtree(probe_dir, ignore_errors=True)

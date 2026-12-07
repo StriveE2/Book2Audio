@@ -339,6 +339,8 @@ def job_progress(job):
         "worker": state.get("worker") or {},
         "started": job.get("started"), "finished": run.get("finished"),
         "log": job.get("log"),
+        # 记录丢了之后按日志重建的，界面上要标出来，别当成原始记录看
+        "reconstructed": bool(job.get("reconstructed")),
     }
 
 

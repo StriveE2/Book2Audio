@@ -164,6 +164,19 @@ def book_payload(name, tempo=None, alive=False):
     cast = M.load_json(CAST_FILE, {}) or {}
     voice_count = len(cast.get("voices") or []) if isinstance(cast, dict) else 0
 
+    # 这本书涉及哪些角色：解析出的人物 + 选角计划里登记的角色。
+    # 音色库按书筛选要用——全局 cast.json 是三本书共用的，混在一起看不出谁是谁的。
+    roles = []
+    chars = M.load_json(os.path.join(BOOKS_DIR, name, "characters.json"), []) or []
+    if isinstance(chars, list):
+        for c in chars:
+            r = (c.get("name") or "").strip() if isinstance(c, dict) else ""
+            if r and r not in roles:
+                roles.append(r)
+    for r in (load_plan(name) or {}):
+        if r and r not in roles:
+            roles.append(r)
+
     # 真实章号可能是稀疏的（缺章），用最大值当网格宽度，前端按 num 定位
     span = max(titles) if titles else total
 
@@ -180,6 +193,8 @@ def book_payload(name, tempo=None, alive=False):
         "files": files,
         "durations": {str(k): v for k, v in sorted(dur_map.items())},
         "voiceCount": voice_count,
+        "roles": roles,
+        "roleCount": len(roles),
         "tempo": tempo,
         "avgDur": round(sum(durations) / len(durations)) if durations else 0,
         "titles": {str(k): v for k, v in sorted(titles.items())},
@@ -194,6 +209,7 @@ def job_payload(job):
         "book": p["book"],
         "status": p["status"],
         "alive": p["alive"],
+        "reconstructed": bool(p.get("reconstructed")),
         "mode": p["mode"],
         "started": p["started"],
         "finished": p["finished"],
@@ -1238,8 +1254,11 @@ def _drop_role_from_plan(plan, role):
     return plan
 
 
-def _plan_book(name):
-    """删一本书：书稿、标注剧本、章节音频与制作进度都清掉，成品 mp3 保留。"""
+def _plan_book(name, with_final=False):
+    """删一本书：书稿、标注剧本、章节音频与制作进度都清掉。
+
+    成品 mp3 默认保留——它在成品库里还要用；要一起删由用户在弹窗里勾选。
+    """
     acts = [
         D.move_action(os.path.join(BOOKS_DIR, name)),
         D.move_action(os.path.join(ROOT, "scripts", name)),
@@ -1247,13 +1266,18 @@ def _plan_book(name):
         D.move_action(os.path.join(STATE_DIR, "%s.json" % name)),
         D.move_action(os.path.join(STATE_DIR, "%s.events.jsonl" % name)),
     ]
-    return "《%s》" % name, acts, [
-        "书稿、分章与人物统计：data\\books\\%s" % name,
-        "标注剧本：scripts\\%s" % name,
-        "章节音频：outputs\\qwen_audiobook\\%s" % name,
-        "制作进度：outputs\\_state\\%s.json" % name,
-        "成品 mp3 保留在 outputs\\final\\%s" % name,
+    detail = [
+        "data\\books\\%s\\（正文 / 分章 / 人物统计）" % name,
+        "scripts\\%s\\（标注剧本）" % name,
+        "outputs\\qwen_audiobook\\%s\\（章节音频）" % name,
+        "outputs\\_state\\%s.json（制作进度）" % name,
     ]
+    if with_final:
+        acts.append(D.move_action(os.path.join(FINAL_DIR, name)))
+        detail.append("outputs\\final\\%s\\（成品 mp3 与字幕）" % name)
+    else:
+        detail.append("成品 mp3 保留在 outputs\\final\\%s" % name)
+    return "《%s》" % name, acts, detail
 
 
 def _plan_voice(role):
@@ -1351,11 +1375,11 @@ def _without_key(d, key):
     return d
 
 
-def delete_plan(kind, target, book=None):
+def delete_plan(kind, target, book=None, with_final=False):
     """按 kind 给出删除计划：(标题, 动作列表, 明细行)。"""
     if kind == "book":
         name = safe_book_name(target)
-        return _plan_book(name)
+        return _plan_book(name, with_final)
     if kind == "voice":
         role = (target or "").strip()
         return _plan_voice(role)
@@ -1378,6 +1402,7 @@ def handle_delete(body):
     target = str(body.get("target") or "").strip()
     book = str(body.get("book") or "").strip()
     mode = str(body.get("mode") or "trash").strip()
+    with_final = bool(body.get("with_final"))
 
     if kind == "job":
         # 运行中的任务不能删：记录删了进程还在跑，状态会飘
@@ -1393,7 +1418,7 @@ def handle_delete(body):
         if "/" in role or "\\" in role or ".." in role or not role:
             return False, "角色名不合法", None
 
-    label, acts, detail = delete_plan(kind, target, book)
+    label, acts, detail = delete_plan(kind, target, book, with_final)
     if not acts:
         return False, "不支持的删除类型：%s" % kind, None
     ok, msg, info = D.apply_actions(acts, mode, kind, label)
@@ -1629,8 +1654,11 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(alerts_payload())
                 return
             if path.startswith("/api/trash"):
+                # 顺手清掉超过保留期的条目，回收站不能无限涨
+                D.trash_purge_expired()
                 self._json({"ok": True, "entries": D.trash_list(),
-                            "dir": "outputs/_trash"})
+                            "dir": "outputs/_trash",
+                            "keep_days": D.TRASH_KEEP_DAYS})
                 return
             if path.startswith("/api/cast/wav"):
                 # 合成真正吃的是 outputs/cast/<角色>.wav，试听必须听这一份，

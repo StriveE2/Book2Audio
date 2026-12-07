@@ -145,17 +145,52 @@ def apply_actions(actions, mode, kind, label):
 
 # ------------------------------------------------------------------ 回收站
 
-def trash_list():
-    """回收站条目，新到旧。"""
+TRASH_KEEP_DAYS = 7   # 回收站保留天数，超过自动清理
+
+
+def _parse_ts(text):
+    """把 "2026-12-07 10:46:43" 解析成本地时间戳，失败返回 None。"""
+    try:
+        return time.mktime(time.strptime(str(text), "%Y-%m-%d %H:%M:%S"))
+    except (TypeError, ValueError):
+        return None
+
+
+def trash_list(keep_days=TRASH_KEEP_DAYS):
+    """回收站条目，新到旧。附带过期时间，前端要显示「几天后自动清理」。"""
     if not os.path.isdir(TRASH_DIR):
         return []
     out = []
     for name in sorted(os.listdir(TRASH_DIR), reverse=True):
         meta = _read_json(os.path.join(TRASH_DIR, name, "meta.json"), None)
-        if isinstance(meta, dict):
-            meta["id"] = name
-            out.append(meta)
+        if not isinstance(meta, dict):
+            continue
+        meta["id"] = name
+        ts = _parse_ts(meta.get("created"))
+        if ts is not None:
+            expire = ts + keep_days * 86400
+            meta["expires_at"] = time.strftime("%Y-%m-%d %H:%M", time.localtime(expire))
+            meta["days_left"] = max(0, int((expire - time.time()) // 86400))
+        out.append(meta)
     return out
+
+
+def trash_purge_expired(keep_days=TRASH_KEEP_DAYS):
+    """清掉超过保留期的条目。回收站不能无限涨，误删的窗口期是有限的。"""
+    if not os.path.isdir(TRASH_DIR):
+        return 0
+    limit = time.time() - keep_days * 86400
+    n = 0
+    for name in list(os.listdir(TRASH_DIR)):
+        meta = _read_json(os.path.join(TRASH_DIR, name, "meta.json"), None)
+        if not isinstance(meta, dict):
+            continue
+        ts = _parse_ts(meta.get("created"))
+        if ts is None or ts >= limit:
+            continue
+        shutil.rmtree(os.path.join(TRASH_DIR, name), ignore_errors=True)
+        n += 1
+    return n
 
 
 def trash_restore(entry_id):
@@ -238,8 +273,56 @@ def trash_purge_all(ids=None):
 
 # ------------------------------------------------------------------ 打开文件夹
 
+def _focus_explorer(path):
+    """把刚打开的资源管理器窗口置到最前。
+
+    os.startfile 只是打开窗口，窗口会压在浏览器后面，用户还得自己切过去。
+    这里枚举顶层窗口，找到标题对得上的资源管理器窗口（类名 CabinetWClass），
+    恢复它并置前。找不到就算了，不能因为置顶失败就不打开目录。
+    """
+    if os.name != "nt":
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+    except Exception:
+        return False
+    try:
+        user32 = ctypes.windll.user32
+    except Exception:
+        return False
+
+    target = os.path.normpath(path)
+    title = os.path.basename(target) or target
+    hits = []
+    proc = ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
+
+    def _cb(hwnd, _lparam):
+        cls = ctypes.create_unicode_buffer(256)
+        user32.GetClassNameW(hwnd, cls, 256)
+        if cls.value != "CabinetWClass":
+            return True
+        buf = ctypes.create_unicode_buffer(512)
+        user32.GetWindowTextW(hwnd, buf, 512)
+        if buf.value and buf.value.startswith(title):
+            hits.append(hwnd)
+        return True
+
+    try:
+        user32.EnumWindows(proc(_cb), 0)
+    except Exception:
+        return False
+    for h in hits:
+        try:
+            user32.ShowWindow(h, 9)          # SW_RESTORE
+            user32.SetForegroundWindow(h)
+        except Exception:
+            pass
+    return bool(hits)
+
+
 def open_folder(rel):
-    """在文件管理器里打开目录。只接受项目内的真实目录。"""
+    """在文件管理器里打开目录，并把窗口置到最前。只接受项目内的真实目录。"""
     try:
         p = abs_path(rel)
     except ValueError as exc:
@@ -249,8 +332,14 @@ def open_folder(rel):
     try:
         if os.name == "nt":
             os.startfile(p)
+            # 窗口刚起来时还没注册上，歇一下再找，最多试三次
+            for _ in range(3):
+                time.sleep(0.25)
+                if _focus_explorer(p):
+                    break
         elif sys.platform == "darwin":
             os.system('open "%s"' % p)
+            os.system('osascript -e \'tell application "Finder" to activate\'')
         else:
             os.system('xdg-open "%s"' % p)
     except Exception as exc:

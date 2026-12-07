@@ -144,6 +144,12 @@ button{font-family:inherit}
 .del-list li:before{content:'· ';color:var(--ink-3)}
 .trash-item{display:flex;align-items:center;gap:9px;padding:9px 0;border-bottom:1px solid #f0f0f3}
 .trash-item:last-child{border-bottom:0}
+/* 删除弹窗里的附加选项（如「同时删除成品」） */
+.del-opt{display:flex;align-items:flex-start;gap:8px;padding:9px 11px;border:1px solid var(--border);
+  border-radius:9px;background:var(--surface-2);font-size:12px;color:var(--ink-2);cursor:pointer;line-height:1.6}
+.del-opt:hover{border-color:#f0cfcb;background:var(--err-bg)}
+.del-opt input{margin:2px 0 0;cursor:pointer;accent-color:var(--err)}
+.del-opt b{color:var(--ink)}
 
 .badge{display:inline-flex;align-items:center;gap:5px;height:21px;padding:0 7px;border-radius:6px;font-size:11px;font-weight:600;letter-spacing:.01em;white-space:nowrap}
 .badge.ok{background:var(--ok-bg);color:var(--ok)}
@@ -712,6 +718,7 @@ input[type=range]::-webkit-slider-thumb{
     <div class="modal-body">
       <div id="delDesc" style="font-size:12.5px;color:var(--ink-2);line-height:1.75"></div>
       <ul class="del-list" id="delItems"></ul>
+      <div id="delOptions"></div>
     </div>
     <div class="modal-foot">
       <button class="btn" data-act="close-del">取消</button>
@@ -823,7 +830,7 @@ let JOBS = [
   }
 ];
 
-const state = {view:'overview', book:'归途灯火', filter:'all', job:0, chapter:null, outBook:'all'};
+const state = {view:'overview', book:'归途灯火', filter:'all', job:0, chapter:null, outBook:'all', voiceBook:'all'};
 
 /* ---------------- 工具函数 ---------------- */
 const $ = (id) => document.getElementById(id);
@@ -833,11 +840,11 @@ const fmtInt = (n) => n.toLocaleString('en-US');
 const patch = (id, html) => { const el = $(id); if (el) el.innerHTML = html; };
 
 /* ---------------- 分页 ---------------- */
-// 所有列表页共用一套分页：默认每页 10 条，可切 10/20/50/100。
+// 所有列表页共用一套分页：默认每页 12 条，可切 12/24/48/100。
 // 每页条数是全局偏好（存 localStorage），页码按列表 key 各自独立保存。
-const PAGE_SIZES = [10, 20, 50, 100];
+const PAGE_SIZES = [12, 24, 48, 100];
 const PAGER = {};
-let DEFAULT_PAGE_SIZE = 10;
+let DEFAULT_PAGE_SIZE = 12;
 try {
   const saved = Number(localStorage.getItem('b2a.pageSize'));
   if (PAGE_SIZES.indexOf(saved) > -1) DEFAULT_PAGE_SIZE = saved;
@@ -907,7 +914,7 @@ function pagerHtml(key, total, bare) {
 function repage(key) {
   if (key === 'voices') {
     patch('voicesGrid', voicesGridHtml());
-    patch('voicesPager', pagerHtml('voices', VOICES.length));
+    patch('voicesPager', pagerHtml('voices', voicesFiltered().length, true));
   } else if (key === 'outputs') {
     patch('outputsTable', outputsTableHtml());
     patch('outputsPager', pagerHtml('outputs', outputRowsFiltered().length));
@@ -993,6 +1000,7 @@ async function refresh() {
 // 删除只有两个去向，当场让用户选：进回收站（可恢复）或永久删除。
 let PENDING_DEL = null;   // 待确认的删除动作
 let TRASH = [];           // 回收站条目
+let TRASH_KEEP_DAYS = 7;  // 回收站保留天数，超期自动清理
 
 // 各模块的删除意图集中在这里：弹窗里给用户看的说明和实际删掉的东西必须一致
 function delIntent(kind, target, book) {
@@ -1000,11 +1008,13 @@ function delIntent(kind, target, book) {
     return {kind: 'book', target: target, book: book,
       title: '《' + target + '》',
       desc: '删除这本书的<b>书稿、标注剧本、章节音频和制作进度</b>。' +
-            '已合成的成品 mp3 会保留在 outputs\\final\\' + target + '，要删再去成品库。',
+            '成品 mp3 默认保留——它还在成品库里，要一起删就勾上下面的选项。',
       items: ['data\\books\\' + target + '\\（正文 / 分章 / 人物统计）',
               'scripts\\' + target + '\\（标注剧本）',
               'outputs\\qwen_audiobook\\' + target + '\\（章节音频）',
-              'outputs\\_state\\' + target + '.json（制作进度）']};
+              'outputs\\_state\\' + target + '.json（制作进度）'],
+      option: {key: 'with_final', label: '同时删除<b>成品 mp3 与字幕</b>（outputs\\final\\' +
+               target + '\\），删掉就找不回来了'}};
   }
   if (kind === 'voice') {
     return {kind: 'voice', target: target,
@@ -1046,9 +1056,15 @@ function openDelete(opt) {
   if (!opt) return;
   PENDING_DEL = opt;
   $('delTitle').textContent = '删除：' + opt.title;
-  $('delSub').textContent = '移到回收站可以恢复，永久删除就找不回来了';
+  $('delSub').textContent = '移到回收站可以恢复（保留 ' + TRASH_KEEP_DAYS +
+    ' 天，到期自动清理）；永久删除就找不回来了';
   $('delDesc').innerHTML = opt.desc || '';
   $('delItems').innerHTML = (opt.items || []).map(x => '<li>' + escAttr(x) + '</li>').join('');
+  // 附加选项：删书时问一句成品要不要一起删
+  $('delOptions').innerHTML = opt.option
+    ? '<label class="del-opt"><input type="checkbox" id="delOptFlag">' +
+      '<span>' + opt.option.label + '</span></label>'
+    : '';
   $('delMask').classList.add('on');
 }
 
@@ -1060,10 +1076,13 @@ function closeDelete() {
 async function doDelete(mode) {
   const d = PENDING_DEL;
   if (!d) return;
+  const extra = {};
+  const flag = $('delOptFlag');
+  if (flag && d.option && d.option.key) extra[d.option.key] = flag.checked;
   closeDelete();
-  const r = await postJSON('/api/delete', {
+  const r = await postJSON('/api/delete', Object.assign({
     kind: d.kind, target: d.target, book: d.book, mode: mode
-  });
+  }, extra));
   if (!r.ok) { toast(r.error || '删除失败'); return; }
   toast((mode === 'trash' ? '已移到回收站：' : '已永久删除：') + d.title);
   await reloadAll();
@@ -1078,7 +1097,11 @@ async function reloadAll() {
   } catch (e) { /* 保留旧数据 */ }
   try {
     const t = await fetch('/api/trash', {cache: 'no-store'});
-    if (t.ok) TRASH = (await t.json()).entries || [];
+    if (t.ok) {
+      const d = await t.json();
+      TRASH = d.entries || [];
+      if (d.keep_days) TRASH_KEEP_DAYS = d.keep_days;
+    }
   } catch (e) { /* 忽略 */ }
   if (state.view === 'cast') await loadCast(state.book);
   render();
@@ -1131,17 +1154,22 @@ function delBtn(act, attrs, title) {
 function trashListHtml() {
   if (!TRASH.length) {
     return '<div class="note">回收站是空的。删除时选「移到回收站」的东西会先放到这儿，' +
-           '确认无误后再彻底删除。</div>';
+           '确认无误后再彻底删除。内容保留 ' + TRASH_KEEP_DAYS + ' 天，到期自动清理。</div>';
   }
-  return TRASH.map(e =>
-    '<div class="trash-item">' +
+  return TRASH.map(e => {
+    const left = e.days_left;
+    const expire = (left === undefined || left === null)
+      ? ''
+      : (left <= 0 ? '今天到期' : left + ' 天后自动清理');
+    return '<div class="trash-item">' +
     '<div style="flex:1;min-width:0">' +
     '<div style="font-size:12.5px;font-weight:600">' + escAttr(e.label || e.id) + '</div>' +
     '<div style="font-size:10.5px;color:var(--ink-3)">' + escAttr(e.created || '') + ' · ' +
-    escAttr(e.kind || '') + ' · ' + ((e.items || []).length) + ' 项</div></div>' +
+    escAttr(e.kind || '') + ' · ' + ((e.items || []).length) + ' 项 · ' + escAttr(expire) + '</div></div>' +
     '<button class="btn btn-sm" data-act="trash-restore" data-id="' + escAttr(e.id) + '">恢复</button>' +
     '<button class="btn btn-sm btn-danger" data-act="trash-purge" data-id="' + escAttr(e.id) + '">彻底删除</button>' +
-    '</div>').join('');
+    '</div>';
+  }).join('');
 }
 
 /* ---------------- 模型权重 ---------------- */
@@ -1461,7 +1489,10 @@ function jobsListHtml() {
   for (let i = r.start; i < r.end; i++) {
     const j = JOBS[i];
     out.push('<div class="job-item ' + (i === state.job ? 'on' : '') + '" data-act="pick-job" data-job="' + i + '">' +
-      '<div class="id">' + j.id + '</div>' +
+      '<div class="id">' + j.id +
+      // 记录丢失后按日志重建的，标出来免得当成原始记录看
+      (j.reconstructed ? ' <span class="badge mute" title="原始记录已丢失，这条按运行日志重建">重建</span>' : '') +
+      '</div>' +
       '<div class="meta"><i class="dot idle"></i>' + j.book + ' · ' + j.done + '/' + fmtInt(j.targets) + ' 章' +
       '<span style="margin-left:auto">' + j.started.slice(5, 16) + '</span>' +
       // 运行中的任务不能删：记录删了进程还在跑，状态会飘
@@ -1593,8 +1624,40 @@ async function loadLog(jobId) {
 }
 
 /* ---------------- 音色 ---------------- */
+// 音色规格是三本书共用的（data/cast.json），直接铺开看不出哪个角色属于哪本书。
+// 音色库按书筛选：选中某本书只显示这本书用到的人物。
+function voicesFiltered() {
+  if (!state.voiceBook || state.voiceBook === 'all') return VOICES;
+  const b = BOOKS.find(x => x.id === state.voiceBook);
+  if (!b) return VOICES;
+  const roles = new Set(b.roles || []);
+  return VOICES.filter(v => roles.has(v.role));
+}
+
+function voicesBooksHtml() {
+  const sw = '<button' + (state.voiceBook === 'all' ? ' class="on"' : '') +
+    ' data-act="voice-book" data-book="all">全部书</button>';
+  return sw + BOOKS.map(b => '<button' + (state.voiceBook === b.id ? ' class="on"' : '') +
+    ' data-act="voice-book" data-book="' + escAttr(b.id) + '">《' + escAttr(b.id) + '》' +
+    '<span class="pct">' + (b.roleCount || 0) + '</span></button>').join('');
+}
+
+function voicesMetricsHtml() {
+  const list = voicesFiltered();
+  const male = list.filter(v => v.gender === 'male').length;
+  const female = list.filter(v => v.gender === 'female').length;
+  const measured = list.filter(v => v.f0_measured).length;
+  const all = state.voiceBook === 'all';
+  return '<div class="metrics" style="grid-template-columns:repeat(4,1fr)">' +
+    metric('音色总数', String(list.length), all ? 'cast.json 全局' : '《' + state.voiceBook + '》用到的角色') +
+    metric('男声', String(male), '全部音色') +
+    metric('女声', String(female), '全部音色') +
+    metric('已实测 F0', String(measured), '已生成过音色') +
+    '</div>';
+}
+
 function voicesGridHtml() {
-  return pageItems('voices', VOICES).map(v => {
+  return pageItems('voices', voicesFiltered()).map(v => {
     const isM = v.gender === 'male';
     const a = (v.f0[0] - RANGE.min) / (RANGE.max - RANGE.min) * 100;
     const w = (v.f0[1] - v.f0[0]) / (RANGE.max - RANGE.min) * 100;
@@ -1619,25 +1682,23 @@ function voicesGridHtml() {
 
 function viewVoices() {
   const totalVoices = TOTAL_VOICES || VOICES.length;
-  const male = VOICES.filter(v => v.gender === 'male').length;
-  const female = VOICES.filter(v => v.gender === 'female').length;
-  const measured = VOICES.filter(v => v.f0_measured).length;
+  const list = voicesFiltered();
+  const scope = (state.voiceBook === 'all')
+    ? '全部 ' + totalVoices + ' 个角色'
+    : '《' + state.voiceBook + '》用到的 ' + list.length + ' 个角色';
 
   return '<div class="page">' +
-    '<div class="page-head"><div><h1>音色库</h1><p>VoiceDesign 生成 · 覆盖 60–330 Hz · 全部 ' + totalVoices + ' 个角色</p></div>' +
+    '<div class="page-head"><div><h1>音色库</h1><p>VoiceDesign 生成 · 覆盖 60–330 Hz · ' + scope + '</p></div>' +
     '<div class="spacer"></div>' + reloadBtn() +
     '<button class="btn" data-act="open-folder" data-kind="cast" data-name="">打开音色目录</button>' +
     '</div>' +
-    '<div class="metrics" style="grid-template-columns:repeat(4,1fr)">' +
-      metric('音色总数', String(totalVoices), 'cast.json 全局') +
-      metric('男声', String(male), '全部音色') +
-      metric('女声', String(female), '全部音色') +
-      metric('已实测 F0', String(measured), '已生成过音色') +
-    '</div>' +
-    '<div class="section-title">全部角色<span class="spacer"></span>' +
-    '<span style="font-weight:400;color:var(--ink-3);font-size:11px">共 ' + VOICES.length + ' 个</span></div>' +
+    '<div class="book-switch" id="voicesBooks">' + voicesBooksHtml() + '</div>' +
+    '<div id="voicesMetrics">' + voicesMetricsHtml() + '</div>' +
+    '<div class="section-title">' + (state.voiceBook === 'all' ? '全部角色' : '《' + state.voiceBook + '》的角色') +
+    '<span class="spacer"></span>' +
+    '<span style="font-weight:400;color:var(--ink-3);font-size:11px">共 ' + list.length + ' 个</span></div>' +
     '<div class="voice-grid" id="voicesGrid">' + voicesGridHtml() + '</div>' +
-    '<div id="voicesPager">' + pagerHtml('voices', VOICES.length, true) + '</div>' +
+    '<div id="voicesPager">' + pagerHtml('voices', list.length, true) + '</div>' +
     '<div class="note info" style="margin-top:12px">区间条是设计目标；「实测」是 build_cast 生成后择优的基频。年轻男声易系统性上漂至女声区，描述必须给具体身份锚点而非形容词。</div>' +
   '</div>';
 }
@@ -2312,7 +2373,7 @@ function viewSettings() {
       '<div class="panel-body">' +
         '<div class="note" style="margin-bottom:12px">删除时选「移到回收站」的东西会先放到这儿，' +
         '可以恢复；确认不要了再「彻底删除」，或者一次「清空回收站」。' +
-        '彻底删除和清空都不可找回。</div>' +
+        '回收站内容保留 ' + TRASH_KEEP_DAYS + ' 天，到期自动清理；彻底删除和清空都不可找回。</div>' +
         trashListHtml() +
       '</div>' +
     '</div>' +
@@ -2924,6 +2985,16 @@ document.addEventListener('click', (e) => {
     return;
   }
 
+  if (act === 'voice-book') {
+    state.voiceBook = el.dataset.book || 'all';
+    resetPage('voices');
+    patch('voicesBooks', voicesBooksHtml());
+    patch('voicesMetrics', voicesMetricsHtml());
+    patch('voicesGrid', voicesGridHtml());
+    patch('voicesPager', pagerHtml('voices', voicesFiltered().length, true));
+    return;
+  }
+
   if (act === 'cast-book') {
     state.book = el.dataset.book;
     CAST_SEL = null;
@@ -3197,7 +3268,8 @@ function applyState(d) {
     JOBS = d.jobs.map(j => ({
       id: j.job_id, book: j.book, status: j.status, alive: j.alive, mode: j.mode,
       started: j.started, finished: j.finished, targets: j.targets, done: j.done,
-      current: j.current, segment: j.segment, tempo: j.tempo || 1, log: j.log
+      current: j.current, segment: j.segment, tempo: j.tempo || 1, log: j.log,
+      reconstructed: !!j.reconstructed
     }));
   }
   if (Array.isArray(d.voices) && d.voices.length) {
@@ -3266,7 +3338,11 @@ async function boot() {
   } catch (e) { /* 告警卡片会显示未配置 */ }
   try {
     const r = await fetch('/api/trash', {cache: 'no-store'});
-    if (r.ok) TRASH = (await r.json()).entries || [];
+    if (r.ok) {
+      const d = await r.json();
+      TRASH = d.entries || [];
+      if (d.keep_days) TRASH_KEEP_DAYS = d.keep_days;
+    }
   } catch (e) { /* 回收站拉不到就不显示 */ }
   await loadModels();
   if ((MODELS || []).some(m => m.downloading)) pollModels();

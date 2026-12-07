@@ -325,10 +325,10 @@ def group_frontend():
 
     # 分页：每个列表页都要有分页控件，且翻页/改每页条数都有处理分支。
     # 之前踩过坑：只扫 data-act 按钮，漏掉别的选择器，所以这里单独查。
-    rec("分页默认每页 10 条", "let DEFAULT_PAGE_SIZE = 10" in html,
+    rec("分页默认每页 12 条", "let DEFAULT_PAGE_SIZE = 12" in html,
         "DEFAULT_PAGE_SIZE", "前端")
-    rec("分页可选每页条数", "const PAGE_SIZES = [10, 20, 50, 100]" in html,
-        "10/20/50/100", "前端")
+    rec("分页可选每页条数", "const PAGE_SIZES = [12, 24, 48, 100]" in html,
+        "12/24/48/100", "前端")
     for key in ("voices", "outputs", "jobs", "cast"):
         ok = ("pagerHtml('%s'" % key) in html
         rec("列表 %s 有分页控件" % key, ok, "", "前端")
@@ -472,6 +472,42 @@ def group_delete():
         st, _, d = http("/api/trash/empty", "POST", {"ids": "不是数组"})
         rec("POST /api/trash/empty ids 类型错 → 拒绝",
             st == 400 and not d.get("ok"), d.get("error"), "删除")
+
+        # 回收站超期清理：造一条「7 天前」的条目，看它会不会被自动清掉
+        old = os.path.join(tmp_dir, "old.txt")
+        io.open(old, "w", encoding="utf-8").write("old")
+        D.apply_actions([D.move_action(old)], "trash", "selftest", "自检过期条目")
+        eid_old = next((e.get("id") for e in D.trash_list()
+                        if e.get("label") == "自检过期条目"), None)
+        meta_path = os.path.join(D.TRASH_DIR, eid_old, "meta.json")
+        meta = json.load(io.open(meta_path, encoding="utf-8"))
+        meta["created"] = time.strftime("%Y-%m-%d %H:%M:%S",
+                                        time.localtime(time.time() - 9 * 86400))
+        io.open(meta_path, "w", encoding="utf-8").write(
+            json.dumps(meta, ensure_ascii=False))
+        n = D.trash_purge_expired()
+        rec("回收站超期自动清理",
+            n >= 1 and eid_old not in [e.get("id") for e in D.trash_list()],
+            "清掉 %d 条" % n, "删除")
+
+        # 删书时勾「同时删成品」：成品目录要一起进回收站
+        book_dir2 = os.path.join(ROOT, "data", "books", "__e2e_final__")
+        final_dir2 = os.path.join(ROOT, "outputs", "final", "__e2e_final__")
+        os.makedirs(book_dir2, exist_ok=True)
+        os.makedirs(final_dir2, exist_ok=True)
+        io.open(os.path.join(book_dir2, "chapters.json"), "w", encoding="utf-8").write("[]")
+        io.open(os.path.join(final_dir2, "chapter001.mp3"), "wb").write(b"x")
+        st, _, d = http("/api/delete", "POST",
+                        {"kind": "book", "target": "__e2e_final__", "mode": "trash",
+                         "with_final": True})
+        eid_f = (d.get("info") or {}).get("entry", {}).get("id")
+        rec("删书带成品 → 成品也进回收站",
+            bool(eid_f) and not os.path.isdir(final_dir2),
+            d.get("message"), "删除")
+        if eid_f:
+            D.trash_restore(eid_f)
+        shutil.rmtree(book_dir2, ignore_errors=True)
+        shutil.rmtree(final_dir2, ignore_errors=True)
     finally:
         shutil.rmtree(tmp_dir, ignore_errors=True)
 

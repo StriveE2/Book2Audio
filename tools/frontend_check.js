@@ -115,10 +115,27 @@ function check(name, ok, detail) {
   check('书目页有打开文件夹', books.indexOf('data-act="open-folder"') > -1);
 
   const jobs = S.viewJobs ? S.viewJobs() : '';
-  check('任务页有删除记录入口', jobs.indexOf('data-act="del-job"') > -1);
+  check('任务页有删除记录入口', jobs.indexOf('data-act="del-job"') > -1,
+        'JOBS=' + (S.JOBS ? S.JOBS.length : '?') + ' 片段=' +
+        jobs.slice(jobs.indexOf('job-list'), jobs.indexOf('job-list') + 220));
 
   const voices = S.viewVoices ? S.viewVoices() : '';
   check('音色库有删除入口', voices.indexOf('data-act="del-voice"') > -1);
+  check('音色库有按书筛选', voices.indexOf('data-act="voice-book"') > -1);
+
+  // 按书筛选要有实际效果：切到角色最少的一本书，音色列表应变短
+  const pick = vm.runInContext(
+    '(function(){var b=BOOKS.slice().sort(function(x,y){' +
+    'return (x.roleCount||0)-(y.roleCount||0);})[0];' +
+    'return b ? [b.id, VOICES.length, voicesFiltered().length] : null;})()', sandbox);
+  if (pick) {
+    vm.runInContext('state.voiceBook = ' + JSON.stringify(pick[0]), sandbox);
+    const after = vm.runInContext('voicesFiltered().length', sandbox);
+    check('按书筛选后音色变少', after < pick[1],
+          '《' + pick[0] + '》' + after + '/' + pick[1] + ' 个');
+  } else {
+    check('按书筛选后音色变少', false, '没有书可切');
+  }
 
   const outs = S.viewOutputs ? S.viewOutputs() : '';
   check('成品库有单章删除入口', outs.indexOf('data-act="del-output"') > -1);
@@ -144,6 +161,7 @@ function check(name, ok, detail) {
 
   const del = S.delIntent ? S.delIntent('book', '测试书') : null;
   check('删除意图带明细节清单', !!(del && del.items && del.items.length));
+  check('删书带成品选项', !!(del && del.option && del.option.key === 'with_final'));
 
   const fail = checks.filter(c => !c.ok);
   checks.forEach(c => {
