@@ -133,6 +133,17 @@ button{font-family:inherit}
 .btn-danger{color:var(--err);border-color:#f0cfcb;background:#fff}
 .btn-danger:hover{background:var(--err-bg)}
 .btn-sm{height:26px;padding:0 8px;font-size:11.5px;border-radius:7px}
+/* 表格行/卡片角上的小删除按钮：默认几乎不可见，hover 才醒目 */
+.icon-x{width:24px;height:24px;padding:0;border-radius:7px;border:1px solid transparent;background:transparent;color:var(--ink-3);display:inline-grid;place-items:center;cursor:pointer;transition:.14s}
+.icon-x svg{width:13px;height:13px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.icon-x:hover{background:var(--err-bg);color:var(--err);border-color:#f0cfcb}
+.icon-x:disabled{opacity:.35;cursor:default}
+.icon-x:disabled:hover{background:transparent;color:var(--ink-3);border-color:transparent}
+/* 删除确认弹窗里的明细清单：等宽字体，方便看清路径 */
+.del-list{margin:0;padding:9px 12px;list-style:none;background:var(--surface-2);border:1px solid var(--border);border-radius:9px;font-size:11.5px;color:var(--ink-2);font-family:Consolas,monospace;line-height:1.8;max-height:210px;overflow:auto}
+.del-list li:before{content:'· ';color:var(--ink-3)}
+.trash-item{display:flex;align-items:center;gap:9px;padding:9px 0;border-bottom:1px solid #f0f0f3}
+.trash-item:last-child{border-bottom:0}
 
 .badge{display:inline-flex;align-items:center;gap:5px;height:21px;padding:0 7px;border-radius:6px;font-size:11px;font-weight:600;letter-spacing:.01em;white-space:nowrap}
 .badge.ok{background:var(--ok-bg);color:var(--ok)}
@@ -575,6 +586,12 @@ input[type=range]::-webkit-slider-thumb{
       <div class="crumb" id="crumb"><b>总览</b></div>
       <div class="top-right">
         <span class="pill-live" id="enginePill"><i class="dot idle"></i>演示数据</span>
+        <button class="btn" data-act="reload" title="重新读取服务端数据">
+          <svg viewBox="0 0 20 20"><path d="M3.6 10a6.4 6.4 0 0 1 10.9-4.5"/>
+          <path d="M16.4 10a6.4 6.4 0 0 1-10.9 4.5"/>
+          <path d="M14.4 2.6v3.6h-3.6M5.6 17.4v-3.6h3.6"/></svg>
+          刷新
+        </button>
         <button class="btn btn-primary" data-act="open-modal">
           <svg viewBox="0 0 20 20"><path d="M10 4.5v11M4.5 10h11"/></svg>
           新建制作
@@ -681,6 +698,25 @@ input[type=range]::-webkit-slider-thumb{
     <div class="modal-foot">
       <button class="btn" data-act="close-import">取消</button>
       <button class="btn btn-primary" data-act="do-import" id="importBtn">开始导入</button>
+    </div>
+  </div>
+</div>
+
+<!-- 删除确认弹窗：两种去向由用户当场选 -->
+<div class="modal-mask" id="delMask">
+  <div class="modal">
+    <div class="modal-head">
+      <h3 id="delTitle">删除确认</h3>
+      <p id="delSub">移到回收站可恢复，永久删除不可找回</p>
+    </div>
+    <div class="modal-body">
+      <div id="delDesc" style="font-size:12.5px;color:var(--ink-2);line-height:1.75"></div>
+      <ul class="del-list" id="delItems"></ul>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" data-act="close-del">取消</button>
+      <button class="btn" data-act="do-del" data-mode="trash">移到回收站</button>
+      <button class="btn btn-danger" data-act="do-del" data-mode="purge">永久删除</button>
     </div>
   </div>
 </div>
@@ -953,6 +989,151 @@ async function refresh() {
   render();
 }
 
+/* ---------------- 删除与回收站 ---------------- */
+// 删除只有两个去向，当场让用户选：进回收站（可恢复）或永久删除。
+let PENDING_DEL = null;   // 待确认的删除动作
+let TRASH = [];           // 回收站条目
+
+// 各模块的删除意图集中在这里：弹窗里给用户看的说明和实际删掉的东西必须一致
+function delIntent(kind, target, book) {
+  if (kind === 'book') {
+    return {kind: 'book', target: target, book: book,
+      title: '《' + target + '》',
+      desc: '删除这本书的<b>书稿、标注剧本、章节音频和制作进度</b>。' +
+            '已合成的成品 mp3 会保留在 outputs\\final\\' + target + '，要删再去成品库。',
+      items: ['data\\books\\' + target + '\\（正文 / 分章 / 人物统计）',
+              'scripts\\' + target + '\\（标注剧本）',
+              'outputs\\qwen_audiobook\\' + target + '\\（章节音频）',
+              'outputs\\_state\\' + target + '.json（制作进度）']};
+  }
+  if (kind === 'voice') {
+    return {kind: 'voice', target: target,
+      title: '音色「' + target + '」',
+      desc: '删除<b>音色规格、已生成的参考音色和历史样本</b>。' +
+            '这个角色之后要重新设计并生成，其他书里引用它的音色确认也会作废。',
+      items: ['data\\cast.json → ' + target + '（规格）',
+              'outputs\\cast\\' + target + '.wav（参考音色）',
+              'data\\voices\\audio\\' + target + '-*.wav（历史样本）']};
+  }
+  if (kind === 'cast') {
+    return {kind: 'cast', target: target, book: book,
+      title: '《' + book + '》的「' + target + '」音色',
+      desc: '只清除<b>已生成的参考音色</b>，音色设计（描述与基频区间）保留，可以直接重新生成。',
+      items: ['outputs\\cast\\' + target + '.wav']};
+  }
+  if (kind === 'output') {
+    return {kind: 'output', target: target, book: book,
+      title: '《' + book + '》' + target,
+      desc: '删除这一章的<b>成品音频与字幕</b>（mp3 / srt / lrc 成组删），其他章节不动。',
+      items: ['outputs\\final\\' + book + '\\' + target + '.*']};
+  }
+  if (kind === 'outputBook') {
+    return {kind: 'outputBook', target: target,
+      title: '《' + target + '》全部成品',
+      desc: '删除<b>整部作品的成品目录</b>，目录里的 mp3、srt、lrc 一起清掉。',
+      items: ['outputs\\final\\' + target + '\\']};
+  }
+  if (kind === 'job') {
+    return {kind: 'job', target: target,
+      title: '任务 ' + target,
+      desc: '删除<b>任务记录</b>。运行日志和已经产出的章节都保留。',
+      items: ['outputs\\_jobs\\' + target + '.json']};
+  }
+  return null;
+}
+
+function openDelete(opt) {
+  if (!opt) return;
+  PENDING_DEL = opt;
+  $('delTitle').textContent = '删除：' + opt.title;
+  $('delSub').textContent = '移到回收站可以恢复，永久删除就找不回来了';
+  $('delDesc').innerHTML = opt.desc || '';
+  $('delItems').innerHTML = (opt.items || []).map(x => '<li>' + escAttr(x) + '</li>').join('');
+  $('delMask').classList.add('on');
+}
+
+function closeDelete() {
+  $('delMask').classList.remove('on');
+  PENDING_DEL = null;
+}
+
+async function doDelete(mode) {
+  const d = PENDING_DEL;
+  if (!d) return;
+  closeDelete();
+  const r = await postJSON('/api/delete', {
+    kind: d.kind, target: d.target, book: d.book, mode: mode
+  });
+  if (!r.ok) { toast(r.error || '删除失败'); return; }
+  toast((mode === 'trash' ? '已移到回收站：' : '已永久删除：') + d.title);
+  await reloadAll();
+}
+
+// 重新拉数据并重绘。删除之后、任务跑完之后都用它，
+// 不整页刷新浏览器，免得丢掉当前选中的书和页码。
+async function reloadAll() {
+  try {
+    const r = await fetch('/api/state', {cache: 'no-store'});
+    if (r.ok) applyState(await r.json());
+  } catch (e) { /* 保留旧数据 */ }
+  try {
+    const t = await fetch('/api/trash', {cache: 'no-store'});
+    if (t.ok) TRASH = (await t.json()).entries || [];
+  } catch (e) { /* 忽略 */ }
+  if (state.view === 'cast') await loadCast(state.book);
+  render();
+}
+
+async function openFolderNow(kind, name) {
+  const r = await postJSON('/api/open-folder', {kind: kind, name: name || ''});
+  if (!r.ok) { toast(r.error || '打不开目录'); return; }
+  toast('已打开：' + ((r.info && r.info.path) || ''));
+}
+
+async function trashRestore(id) {
+  const r = await postJSON('/api/trash/restore', {id: id});
+  toast(r.ok ? r.message : (r.error || '恢复失败'));
+  await reloadAll();
+}
+
+async function trashPurge(id) {
+  if (!window.confirm('彻底删除这条回收站记录？删掉就找不回来了。')) return;
+  const r = await postJSON('/api/trash/purge', {id: id});
+  toast(r.ok ? r.message : (r.error || '删除失败'));
+  await reloadAll();
+}
+
+// 页头统一的刷新按钮
+function reloadBtn() {
+  return '<button class="btn btn-sm" data-act="reload" title="重新读取服务端数据">' +
+    '<svg viewBox="0 0 20 20"><path d="M3.6 10a6.4 6.4 0 0 1 10.9-4.5"/>' +
+    '<path d="M16.4 10a6.4 6.4 0 0 1-10.9 4.5"/>' +
+    '<path d="M14.4 2.6v3.6h-3.6M5.6 17.4v-3.6h3.6"/></svg>刷新</button>';
+}
+
+// 小删除按钮
+function delBtn(act, attrs, title) {
+  return '<button class="icon-x" data-act="' + act + '" ' + attrs + ' style="margin-left:auto"' +
+    ' title="' + escAttr(title || '删除') + '">' +
+    '<svg viewBox="0 0 20 20"><path d="M4.5 6h11M8 6V4.2h4V6M6 6l.8 9.3h6.4L14 6"/></svg></button>';
+}
+
+function trashListHtml() {
+  if (!TRASH.length) {
+    return '<div class="note">回收站是空的。删除时选「移到回收站」的东西会先放到这儿，' +
+           '确认无误后再彻底删除。</div>';
+  }
+  return TRASH.map(e =>
+    '<div class="trash-item">' +
+    '<div style="flex:1;min-width:0">' +
+    '<div style="font-size:12.5px;font-weight:600">' + escAttr(e.label || e.id) + '</div>' +
+    '<div style="font-size:10.5px;color:var(--ink-3)">' + escAttr(e.created || '') + ' · ' +
+    escAttr(e.kind || '') + ' · ' + ((e.items || []).length) + ' 项</div></div>' +
+    '<button class="btn btn-sm" data-act="trash-restore" data-id="' + escAttr(e.id) + '">恢复</button>' +
+    '<button class="btn btn-sm btn-danger" data-act="trash-purge" data-id="' + escAttr(e.id) + '">彻底删除</button>' +
+    '</div>').join('');
+}
+
 /* ---------------- 模型权重 ---------------- */
 async function loadModels() {
   try {
@@ -1186,6 +1367,9 @@ function viewBooks() {
   return '<div class="page">' +
     '<div class="page-head"><div><h1>书目</h1><p>章节级状态 · 点击任意章节查看剧本与合成记录</p></div>' +
     '<div class="spacer"></div>' +
+    reloadBtn() +
+    '<button class="btn" data-act="open-folder" data-kind="book" data-name="' + escAttr(b.id) + '">打开文件夹</button>' +
+    '<button class="btn btn-danger" data-act="del-book" data-book="' + escAttr(b.id) + '">删除本书</button>' +
     '<button class="btn" data-act="open-import">导入书籍</button>' +
     '<button class="btn btn-primary" data-act="open-modal">新建制作</button></div>' +
     '<div class="book-switch">' + sw + '</div>' +
@@ -1247,7 +1431,9 @@ function viewJobs() {
   }
   return '<div class="page">' +
     '<div class="page-head"><div><h1>任务</h1><p>后台独立进程 · 关闭页面不影响运行</p></div>' +
-    '<div class="spacer"></div><button class="btn btn-primary" data-act="open-modal">新建任务</button></div>' +
+    '<div class="spacer"></div>' + reloadBtn() +
+    '<button class="btn" data-act="open-folder" data-kind="jobs" data-name="">打开日志目录</button>' +
+    '<button class="btn btn-primary" data-act="open-modal">新建任务</button></div>' +
     '<div class="job-layout">' +
       '<div class="panel"><div class="panel-head"><span class="panel-title">任务记录</span>' +
       '<span class="spacer"></span><span style="font-size:10.5px;color:var(--ink-3)">共 ' + JOBS.length + ' 条</span></div>' +
@@ -1267,7 +1453,11 @@ function jobsListHtml() {
     out.push('<div class="job-item ' + (i === state.job ? 'on' : '') + '" data-act="pick-job" data-job="' + i + '">' +
       '<div class="id">' + j.id + '</div>' +
       '<div class="meta"><i class="dot idle"></i>' + j.book + ' · ' + j.done + '/' + fmtInt(j.targets) + ' 章' +
-      '<span style="margin-left:auto">' + j.started.slice(5, 16) + '</span></div></div>');
+      '<span style="margin-left:auto">' + j.started.slice(5, 16) + '</span>' +
+      // 运行中的任务不能删：记录删了进程还在跑，状态会飘
+      delBtn('del-job', 'data-id="' + escAttr(j.id) + '"' + (j.alive ? ' disabled' : ''),
+             j.alive ? '任务在跑，先终止再删' : '删除任务记录') +
+      '</div></div>');
   }
   return out.join('');
 }
@@ -1406,7 +1596,8 @@ function voicesGridHtml() {
       '<div class="voice-top"><div class="avatar ' + (isM ? 'av-m' : 'av-f') + '">' + v.role[0] + '</div>' +
       '<div><div class="voice-name">' + v.role + '</div>' +
       '<div class="voice-tag">' + (isM ? '男声' : '女声') + ' · ' + v.age + ' 岁 · F0 ' + v.f0[0] + '–' + v.f0[1] + ' Hz</div></div>' +
-      (v.lead ? '<span class="badge mute" style="margin-left:auto">主述</span>' : '') + '</div>' +
+      (v.lead ? '<span class="badge mute">主述</span>' : '') +
+      delBtn('del-voice', 'data-role="' + escAttr(v.role) + '"', '删除这个音色') + '</div>' +
       '<div class="instruct">' + v.instruct + '</div>' +
       '<div class="f0"><div class="rail"></div><div class="span" style="left:' + a.toFixed(1) + '%;width:' + w.toFixed(1) + '%"></div></div>' +
       '<div class="voice-foot"><button class="play-btn" data-act="play-voice" data-role="' + v.role + '">' +
@@ -1424,7 +1615,9 @@ function viewVoices() {
 
   return '<div class="page">' +
     '<div class="page-head"><div><h1>音色库</h1><p>VoiceDesign 生成 · 覆盖 60–330 Hz · 全部 ' + totalVoices + ' 个角色</p></div>' +
-    '<div class="spacer"></div></div>' +
+    '<div class="spacer"></div>' + reloadBtn() +
+    '<button class="btn" data-act="open-folder" data-kind="cast" data-name="">打开音色目录</button>' +
+    '</div>' +
     '<div class="metrics" style="grid-template-columns:repeat(4,1fr)">' +
       metric('音色总数', String(totalVoices), 'cast.json 全局') +
       metric('男声', String(male), '全部音色') +
@@ -1542,18 +1735,32 @@ function outputsTableHtml() {
       '<td><span class="badge ok">-16 LUFS</span></td>' +
       '<td class="r"><button class="play-btn" data-act="play-file" data-book="' + escAttr(r.book.id) +
       '" data-name="' + escAttr(r.name) + '">' +
-      '<svg viewBox="0 0 10 10"><path d="M2 1l6 4-6 4z"/></svg></button></td></tr>';
+      '<svg viewBox="0 0 10 10"><path d="M2 1l6 4-6 4z"/></svg></button></td>' +
+      '<td class="r" style="width:36px">' +
+      delBtn('del-output', 'data-book="' + escAttr(r.book.id) + '" data-name="' + escAttr(r.name) + '"',
+             '删除这一章的成品（mp3/srt/lrc）') + '</td></tr>';
   }).join('');
   return '<table class="table"><thead><tr><th style="width:64px">章节</th><th>标题</th>' +
     '<th style="width:132px">作品</th>' +
     '<th class="r" style="width:74px">时长</th><th class="r" style="width:74px">大小</th>' +
-    '<th style="width:104px">响度</th><th class="r" style="width:56px"></th></tr></thead>' +
+    '<th style="width:104px">响度</th><th class="r" style="width:56px"></th>' +
+    '<th class="r" style="width:36px"></th></tr></thead>' +
     '<tbody>' + trs + '</tbody></table>';
 }
 
-// 打包是按作品走的：选中某个只给那一个，全部作品时每个各一个按钮
-function outputsExportHtml() {
+// 成品库工具条：整本删除只针对当前选中的作品，看全部作品时没有「整本」的概念
+function outputsToolsHtml() {
   const cur = state.outBook || 'all';
+  return (cur !== 'all'
+    ? '<button class="btn btn-sm btn-danger" data-act="del-output-book" data-book="' +
+      escAttr(cur) + '">删除整本</button>'
+    : '') +
+    '<button class="btn btn-sm" data-act="open-folder" data-kind="final" data-name="' +
+    escAttr(cur === 'all' ? '' : cur) + '">打开文件夹</button>';
+}
+
+// 打包是按作品走的：选中某个只给那一个，全部作品时每个各一个按钮
+function outputsExportHtml() {  const cur = state.outBook || 'all';
   if (cur !== 'all') {
     return '<button class="btn btn-primary" data-act="export-zip" data-book="' + escAttr(cur) +
       '">打包《' + escAttr(cur) + '》</button>';
@@ -1581,11 +1788,14 @@ function viewOutputs() {
   return '<div class="page" style="padding-bottom:56px">' +
     '<div class="page-head"><div><h1>成品库</h1>' +
     '<p>响度标准化 -16 LUFS · 共 ' + outputRows().length + ' 个成品 · 点任意一行试听</p></div>' +
-    '<div class="spacer"></div><span id="outputsExport" style="display:inline-flex;gap:8px">' +
+    '<div class="spacer"></div>' + reloadBtn() +
+    '<span id="outputsExport" style="display:inline-flex;gap:8px">' +
     outputsExportHtml() + '</span></div>' +
     '<div id="outputsMetrics">' + outputsMetricsHtml() + '</div>' +
     '<div class="panel"><div class="chap-toolbar"><span id="outputsChips">' + outputsChipsHtml() + '</span>' +
     '<span class="spacer" style="flex:1"></span>' +
+    '<span id="outputsTools" style="display:inline-flex;gap:7px;align-items:center">' +
+    outputsToolsHtml() + '</span>' +
     '<span style="font-size:10.5px;color:var(--ink-3)">outputs/final/&lt;书名&gt;/</span></div>' +
     '<div id="outputsTable">' + outputsTableHtml() + '</div>' +
     '<div id="outputsPager">' + pagerHtml('outputs', rows.length) + '</div></div></div>';
@@ -1888,10 +2098,16 @@ function castTableHtml() {
     '<td style="width:118px">' + castVoiceBadge(c) + '</td>' +
     '<td style="width:66px">' + (c.confirmed
       ? '<span class="badge ok">已确认</span>' : '<span class="badge mute">待确认</span>') +
+    '</td>' +
+    '<td class="r" style="width:40px">' +
+    // 只有真的生成了音色才有东西可清除
+    (c.has_wav ? delBtn('del-cast', 'data-name="' + escAttr(c.name) + '"',
+                        '清除已生成的音色，保留设计') : '') +
     '</td></tr>').join('')
-    : '<tr><td colspan="4" style="color:var(--ink-3);padding:18px 15px">没有符合筛选的人物</td></tr>';
+    : '<tr><td colspan="5" style="color:var(--ink-3);padding:18px 15px">没有符合筛选的人物</td></tr>';
   return '<table class="table"><thead><tr><th>人物</th><th class="r" style="width:70px">台词</th>' +
-    '<th style="width:118px">音色</th><th style="width:66px">确认</th></tr></thead>' +
+    '<th style="width:118px">音色</th><th style="width:66px">确认</th>' +
+    '<th class="r" style="width:40px"></th></tr></thead>' +
     '<tbody>' + trs + '</tbody></table>';
 }
 
@@ -1918,7 +2134,9 @@ function viewCast() {
   return '<div class="page">' +
     '<div class="page-head"><div><h1>选角</h1>' +
     '<p>确认人物设定，为缺少音色的角色生成音色。人数来自解析统计，台词数来自已标注剧本</p></div>' +
-    '<div class="spacer"></div>' +
+    '<div class="spacer"></div>' + reloadBtn() +
+    '<button class="btn" data-act="open-folder" data-kind="book" data-name="' + escAttr(CAST.book) + '">打开文件夹</button>' +
+    '<button class="btn" data-act="open-folder" data-kind="cast" data-name="">打开音色目录</button>' +
     '<button class="btn" data-act="cast-refresh">刷新</button></div>' +
     '<div class="book-switch">' + sw + '</div>' +
     '<div id="castMetrics">' + castMetricsHtml() + '</div>' +
@@ -2066,6 +2284,22 @@ function viewSettings() {
               escAttr(h.message) + '</td></tr>').join('') +
             '</tbody></table></div>'
           : '<div style="font-size:11.5px;color:var(--ink-3)">还没有告警记录。</div>') +
+      '</div>' +
+    '</div>' +
+
+    /* ---- 回收站 ---- */
+    '<div class="panel" style="margin-bottom:12px">' +
+      '<div class="panel-head"><span class="panel-title">回收站</span>' +
+        (TRASH.length
+          ? '<span class="badge warn">' + TRASH.length + ' 项</span>'
+          : '<span class="badge mute">空</span>') +
+        '<span class="spacer"></span>' +
+        '<button class="btn btn-sm btn-ghost" data-act="open-folder" data-kind="trash" data-name="">打开目录</button>' +
+        '<button class="btn btn-sm btn-ghost" data-act="reload">刷新</button></div>' +
+      '<div class="panel-body">' +
+        '<div class="note" style="margin-bottom:12px">删除时选「移到回收站」的东西会先放到这儿，' +
+        '可以恢复；确认不要了再「彻底删除」。彻底删除不可找回。</div>' +
+        trashListHtml() +
       '</div>' +
     '</div>' +
 
@@ -2622,6 +2856,56 @@ document.addEventListener('click', (e) => {
     return;
   }
 
+  /* ---- 删除与回收站 ---- */
+  if (act === 'del-book') {
+    openDelete(delIntent('book', el.dataset.book || state.book));
+    return;
+  }
+  if (act === 'del-job') {
+    openDelete(delIntent('job', el.dataset.id || ''));
+    return;
+  }
+  if (act === 'del-voice') {
+    openDelete(delIntent('voice', el.dataset.role || ''));
+    return;
+  }
+  if (act === 'del-cast') {
+    openDelete(delIntent('cast', el.dataset.name || '', CAST.book || state.book));
+    return;
+  }
+  if (act === 'del-output') {
+    openDelete(delIntent('output', el.dataset.name || '', el.dataset.book || ''));
+    return;
+  }
+  if (act === 'del-output-book') {
+    openDelete(delIntent('outputBook', el.dataset.book || ''));
+    return;
+  }
+  if (act === 'close-del') {
+    closeDelete();
+    return;
+  }
+  if (act === 'do-del') {
+    doDelete(el.dataset.mode || 'trash');
+    return;
+  }
+  if (act === 'trash-restore') {
+    trashRestore(el.dataset.id || '');
+    return;
+  }
+  if (act === 'trash-purge') {
+    trashPurge(el.dataset.id || '');
+    return;
+  }
+  if (act === 'open-folder') {
+    openFolderNow(el.dataset.kind || '', el.dataset.name || '');
+    return;
+  }
+  if (act === 'reload') {
+    reloadAll().then(() => toast('已重新加载'));
+    return;
+  }
+
   if (act === 'cast-book') {
     state.book = el.dataset.book;
     CAST_SEL = null;
@@ -2770,6 +3054,7 @@ document.addEventListener('click', (e) => {
     patch('outputsTable', outputsTableHtml());
     patch('outputsPager', pagerHtml('outputs', outputRowsFiltered().length));
     patch('outputsExport', outputsExportHtml());
+    patch('outputsTools', outputsToolsHtml());
     return;
   }
 
@@ -2961,6 +3246,10 @@ async function boot() {
     const r = await fetch('/api/alerts', {cache: 'no-store'});
     if (r.ok) ALERTS = await r.json();
   } catch (e) { /* 告警卡片会显示未配置 */ }
+  try {
+    const r = await fetch('/api/trash', {cache: 'no-store'});
+    if (r.ok) TRASH = (await r.json()).entries || [];
+  } catch (e) { /* 回收站拉不到就不显示 */ }
   await loadModels();
   if ((MODELS || []).some(m => m.downloading)) pollModels();
   // 选角数据只用于侧栏徽标和选角页，失败也不影响其它页面

@@ -40,6 +40,7 @@ sys.path.insert(0, TOOLS)
 try:
     import mcp_server as M
     import llm_config
+    import deleter as D
     from run_book import build_tasks
 except Exception as exc:  # pragma: no cover - 环境坏了要给出人能看懂的提示
     sys.stderr.write(
@@ -63,6 +64,18 @@ _CHAPTERS_CACHE = {}
 def log(msg):
     sys.stderr.write("[web] %s\n" % msg)
     sys.stderr.flush()
+
+
+def child_env():
+    """子进程环境：强制 UTF-8 输出。
+
+    Windows 下子进程 stdout 默认按本地代码页（GBK）写，父进程再按 utf-8 解码
+    就会出现 U+FFFD 替换字符，报错信息全是乱码，等于失去可诊断性。
+    """
+    env = os.environ.copy()
+    env["PYTHONUTF8"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
+    return env
 
 
 # ------------------------------------------------------------------ 数据整形
@@ -715,6 +728,7 @@ def state_payload():
             "engine": "Qwen3-TTS-12Hz-1.7B-VoiceDesign",
             "llm_key": bool(llm_config.get_api_key()[0]),
             "generated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "trash": len(D.trash_list()),
         },
     }
 
@@ -853,7 +867,7 @@ def import_book(filename, payload, want_name=None):
             [sys.executable, os.path.join(TOOLS, "parse_novel.py"),
              "--input", src, "--out", target],
             capture_output=True, text=True, encoding="utf-8",
-            errors="replace", timeout=900, cwd=ROOT)
+            errors="replace", timeout=900, cwd=ROOT, env=child_env())
         if proc.returncode != 0:
             return False, _parse_failure(proc), None
 
@@ -1166,9 +1180,7 @@ def start_cast_build(roles, takes=4, seed=1000):
     cmd = [sys.executable, os.path.join(ROOT, "tools", "build_cast.py"),
            "--takes", str(takes), "--seed", str(seed),
            "--only", ",".join(roles)]
-    env = os.environ.copy()
-    env["PYTHONUTF8"] = "1"
-    env["PYTHONIOENCODING"] = "utf-8"
+    env = child_env()
     try:
         with open(log_path, "ab", buffering=0) as fh:
             p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=fh, stderr=fh,
@@ -1202,6 +1214,220 @@ def alerts_payload():
                 "book": rec.get("book") or "",
             })
     return {"history": history, "dir": os.path.relpath(alert_dir, ROOT)}
+
+
+# ------------------------------------------------------------------ 删除
+#
+# 五个模块的删除语义各不相同，但去向统一由用户在弹窗里选：
+#   trash → 进回收站（outputs/_trash），之后能在设置页恢复
+#   purge → 永久删除
+#
+# 具体删什么，按模块拆开写清楚，别让一个通用函数猜。
+
+def _drop_role_from_plan(plan, role):
+    """从选角计划里摘掉某个角色的音色确认标记。
+
+    只清 voice_ok，性别/年龄/身份这些人工设定留着——删的是音色，不是设定。
+    """
+    hit = plan.get(role)
+    if not isinstance(hit, dict):
+        return None
+    hit = dict(hit)
+    hit["voice_ok"] = False
+    plan[role] = hit
+    return plan
+
+
+def _plan_book(name):
+    """删一本书：书稿、标注剧本、章节音频与制作进度都清掉，成品 mp3 保留。"""
+    acts = [
+        D.move_action(os.path.join(BOOKS_DIR, name)),
+        D.move_action(os.path.join(ROOT, "scripts", name)),
+        D.move_action(os.path.join(ROOT, "outputs", "qwen_audiobook", name)),
+        D.move_action(os.path.join(STATE_DIR, "%s.json" % name)),
+        D.move_action(os.path.join(STATE_DIR, "%s.events.jsonl" % name)),
+    ]
+    return "《%s》" % name, acts, [
+        "书稿、分章与人物统计：data\\books\\%s" % name,
+        "标注剧本：scripts\\%s" % name,
+        "章节音频：outputs\\qwen_audiobook\\%s" % name,
+        "制作进度：outputs\\_state\\%s.json" % name,
+        "成品 mp3 保留在 outputs\\final\\%s" % name,
+    ]
+
+
+def _plan_voice(role):
+    """删一个音色：规格、已生成的参考音色、历史样本一起清，彻底重做这个角色。"""
+    acts = [
+        D.edit_action(CAST_FILE, lambda cfg: _without_voice(cfg, role)),
+        D.move_action(os.path.join(CAST_OUT, role + ".wav")),
+        D.edit_action(os.path.join(CAST_OUT, "selection.json"),
+                      lambda sel: _without_key(sel, role)),
+    ]
+    # 历史样本：data/voices/audio/<角色>-<hash>.wav
+    audio_dir = os.path.join(ROOT, "data", "voices", "audio")
+    if os.path.isdir(audio_dir):
+        for f in sorted(os.listdir(audio_dir)):
+            if f.lower().endswith(".wav") and f.startswith(role + "-"):
+                acts.append(D.move_action(os.path.join(audio_dir, f)))
+    # 其他书里这个角色的音色确认要作废，否则界面还会显示「已确认」
+    if os.path.isdir(BOOKS_DIR):
+        for b in sorted(os.listdir(BOOKS_DIR)):
+            p = os.path.join(BOOKS_DIR, b, "cast_plan.json")
+            if os.path.isfile(p):
+                acts.append(D.edit_action(
+                    p, lambda plan, r=role: _drop_role_from_plan(plan, r)))
+    return role, acts, [
+        "音色规格：data\\cast.json 里的「%s」" % role,
+        "参考音色：outputs\\cast\\%s.wav" % role,
+        "历史样本：data\\voices\\audio\\%s-*.wav" % role,
+        "其他书里该角色的音色确认会作废，需重新生成",
+    ]
+
+
+def _plan_cast(book, role):
+    """选角页清除音色：只删已生成的参考音色，规格保留，可直接重新生成。"""
+    acts = [
+        D.move_action(os.path.join(CAST_OUT, role + ".wav")),
+        D.edit_action(os.path.join(CAST_OUT, "selection.json"),
+                      lambda sel: _without_key(sel, role)),
+        D.edit_action(plan_path(book),
+                      lambda plan: _drop_role_from_plan(plan, role)),
+    ]
+    return "%s / %s" % (book, role), acts, [
+        "参考音色：outputs\\cast\\%s.wav" % role,
+        "音色设计（描述与基频区间）保留，可直接重新生成",
+    ]
+
+
+def _plan_output(work, name):
+    """删成品库里的一章：mp3 + srt + lrc 成组删，别的章节不动。"""
+    folder = os.path.join(FINAL_DIR, work)
+    base = os.path.splitext(name)[0]
+    acts = [D.move_action(os.path.join(folder, base + ext))
+            for ext in (".mp3", ".srt", ".lrc")]
+    return "%s / %s" % (work, base), acts, [
+        "成品：outputs\\final\\%s\\%s.{mp3,srt,lrc}" % (work, base),
+    ]
+
+
+def _plan_output_book(work):
+    """删整部作品的成品目录。"""
+    return "《%s》成品" % work, [
+        D.move_action(os.path.join(FINAL_DIR, work))], [
+        "整个成品目录：outputs\\final\\%s" % work,
+    ]
+
+
+def _plan_job(job_id):
+    """删任务记录：日志和已产出章节都留着。"""
+    return job_id, [D.move_action(os.path.join(ROOT, "outputs", "_jobs", job_id + ".json"))], [
+        "任务记录：outputs\\_jobs\\%s.json" % job_id,
+        "运行日志与已产出章节保留",
+    ]
+
+
+def _without_voice(cfg, role):
+    """从 cast.json 里摘掉一个角色，保留其余配置。"""
+    if not isinstance(cfg, dict):
+        return None
+    voices = cfg.get("voices")
+    if not isinstance(voices, list):
+        return None
+    rest = [v for v in voices if not (isinstance(v, dict) and v.get("role") == role)]
+    if len(rest) == len(voices):
+        return None
+    cfg = dict(cfg)
+    cfg["voices"] = rest
+    return cfg
+
+
+def _without_key(d, key):
+    """从一个字典里摘掉某个键，没有就返回 None 表示不用改。"""
+    if not isinstance(d, dict) or key not in d:
+        return None
+    d = dict(d)
+    d.pop(key, None)
+    return d
+
+
+def delete_plan(kind, target, book=None):
+    """按 kind 给出删除计划：(标题, 动作列表, 明细行)。"""
+    if kind == "book":
+        name = safe_book_name(target)
+        return _plan_book(name)
+    if kind == "voice":
+        role = (target or "").strip()
+        return _plan_voice(role)
+    if kind == "cast":
+        return _plan_cast(safe_book_name(book or ""), (target or "").strip())
+    if kind == "output":
+        work = safe_book_name(book or "")
+        return _plan_output(work, os.path.basename(target or ""))
+    if kind == "outputBook":
+        work = safe_book_name(target or "")
+        return _plan_output_book(work)
+    if kind == "job":
+        return _plan_job(os.path.basename(target or ""))
+    return None, [], ["未知的删除类型"]
+
+
+def handle_delete(body):
+    """统一删除入口。mode: trash（进回收站）/ purge（永久删除）。"""
+    kind = str(body.get("kind") or "").strip()
+    target = str(body.get("target") or "").strip()
+    book = str(body.get("book") or "").strip()
+    mode = str(body.get("mode") or "trash").strip()
+
+    if kind == "job":
+        # 运行中的任务不能删：记录删了进程还在跑，状态会飘
+        for j in M.recent_jobs(50):
+            if j.get("job_id") == target and j.get("pid") and M.pid_alive(j.get("pid")):
+                return False, "这个任务还在跑，先终止再删", None
+    if kind == "book":
+        name = safe_book_name(target)
+        if not os.path.isdir(os.path.join(BOOKS_DIR, name)):
+            return False, "找不到这本书", None
+    if kind == "voice" or kind == "cast":
+        role = (target or "").strip()
+        if "/" in role or "\\" in role or ".." in role or not role:
+            return False, "角色名不合法", None
+
+    label, acts, detail = delete_plan(kind, target, book)
+    if not acts:
+        return False, "不支持的删除类型：%s" % kind, None
+    ok, msg, info = D.apply_actions(acts, mode, kind, label)
+    if not ok:
+        return False, msg, None
+    log("删除 %s（%s）：%s" % (label, kind, mode))
+    return True, msg, {"kind": kind, "label": label, "detail": detail,
+                       "mode": mode, "entry": (info or {}).get("entry"),
+                       "removed": (info or {}).get("removed") or []}
+
+
+# 各模块的「打开文件夹」白名单：前端只传种类和名字，路径由后端拼，避免越界
+_FOLDER_KINDS = {
+    "book": lambda name: os.path.join("data", "books", safe_book_name(name)),
+    "cast": lambda name: os.path.join("outputs", "cast"),
+    "final": lambda name: os.path.join("outputs", "final", safe_book_name(name)),
+    "jobs": lambda name: os.path.join("logs", "jobs"),
+    "scripts": lambda name: os.path.join("scripts", safe_book_name(name)),
+    "trash": lambda name: os.path.join("outputs", "_trash"),
+}
+
+
+def handle_open_folder(body):
+    """在文件管理器里打开目录。"""
+    kind = str(body.get("kind") or "").strip()
+    name = str(body.get("name") or "").strip()
+    fn = _FOLDER_KINDS.get(kind)
+    if not fn:
+        return False, "不支持的目录类型：%s" % kind, None
+    rel = fn(name)
+    ok, msg = D.open_folder(rel)
+    if not ok:
+        return False, msg, None
+    return True, msg, {"path": rel}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1402,6 +1628,10 @@ class Handler(BaseHTTPRequestHandler):
             if path.startswith("/api/alerts"):
                 self._json(alerts_payload())
                 return
+            if path.startswith("/api/trash"):
+                self._json({"ok": True, "entries": D.trash_list(),
+                            "dir": "outputs/_trash"})
+                return
             if path.startswith("/api/cast/wav"):
                 # 合成真正吃的是 outputs/cast/<角色>.wav，试听必须听这一份，
                 # 不能用 data/voices/audio 里的历史样本（那里只有 23 个，容易听错）
@@ -1553,6 +1783,34 @@ class Handler(BaseHTTPRequestHandler):
                 text = M.tool_stop_job({"job_id": job_id})
                 self._json({"ok": True, "message": text})
                 return
+            if path == "/api/delete":
+                ok, msg, info = handle_delete(body)
+                self._json({"ok": True, "message": msg, "info": info or {}} if ok
+                           else {"ok": False, "error": msg})
+                return
+            if path == "/api/trash/restore":
+                entry_id = str(body.get("id") or "").strip()
+                if not entry_id:
+                    self._json({"ok": False, "error": "缺少 id"}, 400)
+                    return
+                ok, msg, info = D.trash_restore(entry_id)
+                self._json({"ok": True, "message": msg, "info": info or {}} if ok
+                           else {"ok": False, "error": msg})
+                return
+            if path == "/api/trash/purge":
+                entry_id = str(body.get("id") or "").strip()
+                if not entry_id:
+                    self._json({"ok": False, "error": "缺少 id"}, 400)
+                    return
+                ok, msg, _info = D.trash_purge(entry_id)
+                self._json({"ok": True, "message": msg} if ok
+                           else {"ok": False, "error": msg})
+                return
+            if path == "/api/open-folder":
+                ok, msg, info = handle_open_folder(body)
+                self._json({"ok": True, "message": msg, "info": info or {}} if ok
+                           else {"ok": False, "error": msg})
+                return
             self._json({"ok": False, "error": "未知接口"}, 404)
         except Exception as exc:
             log("POST %s 出错：%r" % (path, exc))
@@ -1593,7 +1851,7 @@ def find_port(host, prefer):
 def main():
     for stream in (sys.stdout, sys.stderr):
         try:
-            stream.reconfigure(encoding="utf-8")
+            stream.reconfigure(encoding="utf-8", errors="replace")
         except (AttributeError, ValueError):
             pass
 

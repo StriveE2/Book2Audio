@@ -1,0 +1,151 @@
+// 前端运行时检查：在 Node 的 vm 沙箱里跑 web/index.html 里的前端脚本，
+// 注入真实接口数据后断言关键交互都渲染出来了。
+//
+// 环境里没有 Playwright，无头 Chromium 又不含 MP3 解码，
+// 所以前端只能这样验证：真数据 + 假 DOM，断言生成的 HTML 字符串。
+//
+// 用法：node tools/frontend_check.js <数据json>
+// 数据json 由 selftest.py 生成，形如
+//   {"state": {...api/state...}, "cast": {...api/cast...}, "trash": {...api/trash...}}
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+const ROOT = path.resolve(__dirname, '..');
+const dataFile = process.argv[2];
+if (!dataFile) {
+  console.error('用法：node tools/frontend_check.js <数据json>');
+  process.exit(2);
+}
+const data = JSON.parse(fs.readFileSync(dataFile, 'utf8'));
+
+const html = fs.readFileSync(path.join(ROOT, 'web', 'index.html'), 'utf8');
+const m = html.match(/<script>([\s\S]*?)<\/script>/);
+if (!m) {
+  console.error('FAIL 没找到 <script> 块');
+  process.exit(1);
+}
+
+// ---- 假 DOM：够用就行，只记录 innerHTML，不做布局
+function makeEl(id) {
+  return {
+    id: id, innerHTML: '', textContent: '', value: '', scrollTop: 0,
+    dataset: {}, style: {}, children: [],
+    classList: {add() {}, remove() {}, toggle() {}, contains() { return false; }},
+    addEventListener() {}, removeEventListener() {},
+    appendChild(c) { this.children.push(c); return c; },
+    remove() {}, focus() {}, click() {},
+    querySelector() { return null; }, querySelectorAll() { return []; },
+    getAttribute() { return null; }, setAttribute() {},
+  };
+}
+const els = {};
+const sandbox = {
+  console,
+  document: {
+    getElementById(id) {
+      if (!els[id]) els[id] = makeEl(id);
+      return els[id];
+    },
+    querySelector() { return null; },
+    querySelectorAll() { return []; },
+    createElement(tag) { return makeEl(tag); },
+    addEventListener() {}, removeEventListener() {},
+    body: makeEl('body'),
+  },
+  localStorage: {getItem() { return null; }, setItem() {}, removeItem() {}},
+  location: {hash: '', href: 'http://127.0.0.1:8765/'},
+  navigator: {userAgent: 'node'},
+  setTimeout() { return 0; }, clearTimeout() {}, setInterval() { return 0; }, clearInterval() {},
+  fetch: async (url) => {
+    const u = String(url);
+    if (u.indexOf('/api/state') === 0) return {ok: true, json: async () => data.state || {}};
+    if (u.indexOf('/api/cast?') === 0) return {ok: true, json: async () => data.cast || {}};
+    if (u.indexOf('/api/trash') === 0) return {ok: true, json: async () => data.trash || {entries: []}};
+    if (u.indexOf('/api/settings') === 0) {
+      return {ok: true, json: async () => ({
+        llm: {has_key: false, key_source: '', key_storage: '', key_hint: '',
+              base_url: '', model: '', cfg_path: '', env_override: false, batching_note: ''},
+        system: {root: 'C:/', gpu: null, disk_free_gb: 1, disk_total_gb: 2},
+        post: {target_i: -16, target_tp: -1.5, target_lra: 11},
+      })};
+    }
+    if (u.indexOf('/api/models') === 0) return {ok: true, json: async () => ({models: null})};
+    return {ok: true, json: async () => ({})};
+  },
+};
+sandbox.window = sandbox;
+sandbox.globalThis = sandbox;
+sandbox.window.confirm = () => true;
+sandbox.window.alert = () => {};
+sandbox.window.addEventListener = () => {};
+// 播放器会 new Audio()，沙箱里没有，补一个只会静默的空壳
+sandbox.Audio = function () {
+  return {play() {}, pause() {}, load() {}, currentTime: 0, duration: 0,
+          addEventListener() {}, removeEventListener() {}, setAttribute() {}};
+};
+
+vm.createContext(sandbox);
+try {
+  new vm.Script(m[1], {filename: 'index.html<script>'});
+} catch (e) {
+  console.error('FAIL 前端 JS 语法错误：' + e.message);
+  process.exit(1);
+}
+
+const checks = [];
+function check(name, ok, detail) {
+  checks.push({name: name, ok: !!ok, detail: detail || ''});
+}
+
+(async () => {
+  try {
+    vm.runInContext(m[1], sandbox, {filename: 'index.html<script>'});
+  } catch (e) {
+    console.error('FAIL 前端脚本执行异常：' + (e && e.message));
+    process.exit(1);
+  }
+  // boot() 是异步的，等它把真实数据灌进来
+  await new Promise(r => setTimeout(r, 0));
+  await new Promise(r => setTimeout(r, 0));
+
+  const S = sandbox;
+  const books = S.viewBooks ? S.viewBooks() : '';
+  check('书目页有删除本书入口', books.indexOf('data-act="del-book"') > -1);
+  check('书目页有打开文件夹', books.indexOf('data-act="open-folder"') > -1);
+
+  const jobs = S.viewJobs ? S.viewJobs() : '';
+  check('任务页有删除记录入口', jobs.indexOf('data-act="del-job"') > -1);
+
+  const voices = S.viewVoices ? S.viewVoices() : '';
+  check('音色库有删除入口', voices.indexOf('data-act="del-voice"') > -1);
+
+  const outs = S.viewOutputs ? S.viewOutputs() : '';
+  check('成品库有单章删除入口', outs.indexOf('data-act="del-output"') > -1);
+
+  // 整本删除只在选中某个作品时出现，先切到一个作品再看
+  const firstWork = S.outputWorks ? (S.outputWorks()[0] || '') : '';
+  if (firstWork) {
+    vm.runInContext('state.outBook = ' + JSON.stringify(firstWork), sandbox);
+  }
+  const outsOne = S.viewOutputs ? S.viewOutputs() : '';
+  check('成品库有整本删除入口', outsOne.indexOf('data-act="del-output-book"') > -1,
+        firstWork || '没有作品');
+
+  const cast = S.viewCast ? S.viewCast() : '';
+  check('选角页有清除音色入口', cast.indexOf('data-act="del-cast"') > -1);
+
+  const settings = S.viewSettings ? S.viewSettings() : '';
+  check('设置页有回收站区块', settings.indexOf('回收站') > -1);
+
+  const del = S.delIntent ? S.delIntent('book', '测试书') : null;
+  check('删除意图带明细节清单', !!(del && del.items && del.items.length));
+
+  const fail = checks.filter(c => !c.ok);
+  checks.forEach(c => {
+    console.log('  ' + (c.ok ? 'PASS' : 'FAIL') + ' ' + c.name + (c.detail ? '  ' + c.detail : ''));
+  });
+  console.log('前端检查：' + checks.length + ' 项，通过 ' + (checks.length - fail.length) +
+              '，失败 ' + fail.length);
+  process.exit(fail.length ? 1 : 0);
+})();

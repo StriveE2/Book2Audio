@@ -23,6 +23,19 @@ PY = os.path.join(ROOT, "envs", "qwen3tts", "Scripts", "python.exe")
 results = []
 
 
+def child_env():
+    """子进程环境：强制 UTF-8 输出。
+
+    Windows 下子进程按本地代码页（GBK）写 stdout，父进程按 utf-8 解码会得到
+    U+FFFD 替换字符；再打印到 GBK 控制台时 print 直接抛 UnicodeEncodeError，
+    自检会中途崩掉，看不到最终统计。
+    """
+    env = os.environ.copy()
+    env["PYTHONUTF8"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
+    return env
+
+
 def rec(name, ok, detail="", group=""):
     results.append((group, name, ok, detail))
     print("  %s %-46s %s" % ("PASS" if ok else "FAIL", name, detail[:70]))
@@ -269,7 +282,8 @@ def group_kernel():
             rec("tools/%s 存在" % fn, False, "文件缺失", "内核")
             continue
         r = subprocess.run([PY, p] + args, capture_output=True, text=True,
-                           encoding="utf-8", errors="replace", timeout=180, cwd=ROOT)
+                           encoding="utf-8", errors="replace", timeout=180,
+                           cwd=ROOT, env=child_env())
         ok = r.returncode == 0 or "usage" in (r.stdout or "").lower() or "用法" in (r.stdout or "")
         rec("tools/%s 可执行" % fn, ok, "rc=%d" % r.returncode, "内核")
 
@@ -279,13 +293,14 @@ def group_kernel():
 
     r = subprocess.run([PY, os.path.join(ROOT, "tools", "llm_config.py")],
                        capture_output=True, text=True, encoding="utf-8",
-                       errors="replace", timeout=120, cwd=ROOT)
+                       errors="replace", timeout=120, cwd=ROOT, env=child_env())
     rec("llm_config 解析密钥", "file-dpapi" in (r.stdout or "") or "env" in (r.stdout or ""),
         " / ".join(l.strip() for l in (r.stdout or "").splitlines()[:2]), "内核")
 
     payload = b'{"jsonrpc":"2.0","id":1,"method":"tools/list"}\n'
     r = subprocess.run([PY, os.path.join(ROOT, "tools", "mcp_server.py")],
-                       input=payload, capture_output=True, timeout=180, cwd=ROOT)
+                       input=payload, capture_output=True, timeout=180,
+                       cwd=ROOT, env=child_env())
     txt = (r.stdout or b"").decode("utf-8", "replace")
     n = len(re.findall(r'"name"\s*:', txt))
     rec("MCP 服务可启动并列出工具", n >= 5, "%d 个工具" % n, "内核")
@@ -331,7 +346,8 @@ def group_frontend():
     tmp = os.path.join(ROOT, "_selftest.js")
     io.open(tmp, "w", encoding="utf-8").write(js)
     try:
-        r = subprocess.run(["node", "--check", tmp], capture_output=True, text=True, timeout=120)
+        r = subprocess.run(["node", "--check", tmp], capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=120)
         rec("前端 JS 语法", r.returncode == 0, (r.stderr or "").splitlines()[:1] and "语法错误" or "通过", "前端")
     except FileNotFoundError:
         rec("前端 JS 语法", True, "node 不可用，跳过", "前端")
@@ -350,7 +366,137 @@ def group_frontend():
             "done 接口 %d" % (len(api["done"]) if api else -1), "前端")
 
 
+def group_delete():
+    """删除与回收站。
+
+    这里只做「能删能恢复」的验证，真实书和成品一律不碰：
+    造临时探针文件，走一遍 move / edit 两类删除，再恢复回来。
+    """
+    print("\n[5] 删除与回收站")
+    st, _, d = http("/api/trash")
+    rec("GET /api/trash 返回条目列表",
+        st == 200 and isinstance(d.get("entries"), list),
+        "%d 条" % len(d.get("entries") or []), "删除")
+
+    st, _, d = http("/api/delete", "POST", {"kind": "nope", "target": "x"})
+    rec("POST /api/delete 未知类型 → 拒绝", st == 200 and not d.get("ok"),
+        d.get("error"), "删除")
+
+    st, _, d = http("/api/delete", "POST", {"kind": "book", "target": "不存在的书"})
+    rec("POST /api/delete 书不存在 → 拒绝", st == 200 and not d.get("ok"),
+        d.get("error"), "删除")
+
+    st, _, d = http("/api/delete", "POST", {"kind": "voice", "target": "../x"})
+    rec("POST /api/delete 角色名越界 → 拒绝", st == 200 and not d.get("ok"),
+        d.get("error"), "删除")
+
+    st, _, d = http("/api/open-folder", "POST", {"kind": "nope"})
+    rec("POST /api/open-folder 未知类型 → 拒绝", st == 200 and not d.get("ok"),
+        d.get("error"), "删除")
+
+    st, _, d = http("/api/open-folder", "POST", {"kind": "final", "name": "不存在的书"})
+    rec("POST /api/open-folder 目录不存在 → 拒绝", st == 200 and not d.get("ok"),
+        d.get("error"), "删除")
+
+    sys.path.insert(0, os.path.join(ROOT, "tools"))
+    try:
+        import deleter as D
+    except Exception as exc:
+        rec("回收站内核可导入", False, repr(exc), "删除")
+        return
+
+    tmp_dir = os.path.join(ROOT, "outputs", "_selftest_del")
+    shutil.rmtree(tmp_dir, ignore_errors=True)
+    os.makedirs(tmp_dir, exist_ok=True)
+    probe = os.path.join(tmp_dir, "probe.txt")
+    io.open(probe, "w", encoding="utf-8").write("probe")
+    try:
+        ok, msg, _info = D.apply_actions([D.move_action(probe)], "trash",
+                                         "selftest", "自检探针")
+        rec("整块删除进回收站", ok and not os.path.exists(probe), msg, "删除")
+
+        entries = D.trash_list()
+        eid = next((e.get("id") for e in entries if e.get("label") == "自检探针"), None)
+        rec("回收站列出条目", bool(eid), "%d 条" % len(entries), "删除")
+
+        ok, msg, _info = D.trash_restore(eid)
+        rec("回收站恢复原文件", ok and os.path.exists(probe), msg, "删除")
+
+        # 彻底删除是另一条路径：再进一次回收站，这次不恢复直接清掉
+        probe2 = os.path.join(tmp_dir, "probe2.txt")
+        io.open(probe2, "w", encoding="utf-8").write("probe2")
+        D.apply_actions([D.move_action(probe2)], "trash", "selftest", "自检待清")
+        eid2 = next((e.get("id") for e in D.trash_list()
+                     if e.get("label") == "自检待清"), None)
+        ok, msg, _info = D.trash_purge(eid2)
+        rec("回收站彻底删除条目",
+            ok and eid2 and not os.path.isdir(os.path.join(D.TRASH_DIR, eid2)), msg, "删除")
+
+        # 条目级删除：文件本身留着，只是里面少了一项，恢复后要原样回来
+        probe_json = os.path.join(tmp_dir, "probe.json")
+        io.open(probe_json, "w", encoding="utf-8").write(
+            json.dumps({"voices": [{"role": "甲"}, {"role": "乙"}]}, ensure_ascii=False))
+
+        def _drop(cfg):
+            rest = [v for v in cfg.get("voices") or [] if v.get("role") != "甲"]
+            if len(rest) == len(cfg.get("voices") or []):
+                return None
+            return {"voices": rest}
+
+        ok, msg, _info = D.apply_actions([D.edit_action(probe_json, _drop)],
+                                         "trash", "selftest", "自检条目")
+        cur = json.load(io.open(probe_json, encoding="utf-8"))
+        rec("条目级删除只摘条目不留文件",
+            ok and os.path.exists(probe_json) and len(cur.get("voices") or []) == 1,
+            msg, "删除")
+
+        entries = D.trash_list()
+        eid = next((e.get("id") for e in entries if e.get("label") == "自检条目"), None)
+        ok, msg, _info = D.trash_restore(eid)
+        back = json.load(io.open(probe_json, encoding="utf-8"))
+        rec("条目级删除可恢复", ok and len(back.get("voices") or []) == 2, msg, "删除")
+        D.trash_purge(eid)
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def group_frontend_runtime():
+    """前端运行时检查：真接口数据 + 假 DOM，断言五个页面的删除入口都在。"""
+    print("\n[6] 前端运行时")
+    st, _, state = http("/api/state", timeout=40)
+    if st != 200:
+        rec("前端删除入口齐全", False, "拿不到 state", "前端")
+        return
+    _, _, trash = http("/api/trash")
+    book = (state.get("books") or [{}])[0].get("id") or ""
+    cast = {}
+    if book:
+        _, _, cast = http("/api/cast?book=" + urllib.parse.quote(book))
+    tmp = os.path.join(ROOT, "_selftest_fe.json")
+    io.open(tmp, "w", encoding="utf-8").write(json.dumps(
+        {"state": state, "cast": cast, "trash": trash}, ensure_ascii=False))
+    try:
+        r = subprocess.run(["node", os.path.join(ROOT, "tools", "frontend_check.js"), tmp],
+                           capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", timeout=120, cwd=ROOT)
+        lines = [l.strip() for l in (r.stdout or "").splitlines() if l.strip()]
+        rec("前端删除入口齐全", r.returncode == 0,
+            lines[-1] if lines else "无输出", "前端")
+    except FileNotFoundError:
+        rec("前端删除入口齐全", True, "node 不可用，跳过", "前端")
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+
+
 def main():
+    # 控制台默认 GBK，遇到不可编码字符 print 会直接抛 UnicodeEncodeError，
+    # 自检会在中途崩掉、看不到统计。保留控制台编码，只把不可编码字符降级为 ?。
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(errors="replace")
+        except (AttributeError, ValueError):
+            pass
     print("Book2Audio 系统自检  %s" % time.strftime("%Y-%m-%d %H:%M:%S"))
     st, _, d = http("/api/health", timeout=5)
     if st != 200:
@@ -362,6 +508,8 @@ def main():
     group_post(books)
     group_kernel()
     group_frontend()
+    group_delete()
+    group_frontend_runtime()
 
     print("\n" + "=" * 74)
     fail = [r for r in results if not r[2]]
