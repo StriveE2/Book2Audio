@@ -405,6 +405,25 @@ def log_tail(path, n=12):
     return [ln for ln in data.splitlines() if ln.strip()][-n:]
 
 
+def python_probe():
+    """子进程一个字没吐就死了：单独跑一次解释器，把「解释器本身起不来」
+    和「脚本/参数不对」区分开。前者常见于杀软拦截、DLL 初始化失败、系统资源不足，
+    错误信息往往不是 Python 给的，只能靠这一句自检定位。"""
+    try:
+        proc = subprocess.run(
+            [PY, "-c", "import sys;print(sys.version.split()[0])"],
+            capture_output=True, text=True, timeout=20,
+            cwd=ROOT, env=os.environ.copy())
+    except Exception as exc:          # noqa: BLE001  自检失败也要能报出来
+        return "解释器自检失败：%r" % (exc,)
+    if proc.returncode == 0:
+        return ("解释器自检正常（Python %s），说明子进程是在启动瞬间被外部终止的——"
+                "常见于杀毒软件拦截或系统资源不足，可以直接再点一次启动。"
+                % proc.stdout.strip())
+    return ("解释器自检失败（退出码 %s）：%s"
+            % (proc.returncode, (proc.stderr or proc.stdout).strip()[:400] or "（无输出）"))
+
+
 # ---------------------------------------------------------------- 工具实现
 
 def tool_list_books(_args):
@@ -449,6 +468,11 @@ def tool_start_job(args):
     book = (args.get("book") or "").strip()
     if not book:
         return "错误：必须提供 book（书名，即 data/books 下的目录名）。"
+    if not os.path.exists(PY):
+        return ("错误：找不到 Python 解释器 %s\n"
+                "先运行项目根目录的「修复环境.bat」把 venv 修好，再启动任务。" % PY)
+    if not os.path.exists(RUN_BOOK):
+        return "错误：找不到流水线入口 %s（项目文件不完整）。" % RUN_BOOK
     cj = os.path.join(BOOKS_DIR, book, "chapters.json")
     if not os.path.exists(cj):
         available = [d for d in os.listdir(BOOKS_DIR)
@@ -512,6 +536,12 @@ def tool_start_job(args):
     env["PYTHONUTF8"] = "1"
     env["PYTHONIOENCODING"] = "utf-8"
 
+    # 启动头先落盘。子进程如果死在解释器初始化阶段（杀软拦截、DLL 初始化失败、
+    # 系统资源不足），一个字都不会吐；以前这种情况只剩下一个 0 字节日志，
+    # 查不出是谁、用什么解释器、哪条命令起的。
+    header = ("[启动] %s 创建任务 %s\n[启动] 解释器 %s\n[启动] 命令 %s\n"
+              % (now(), job_id, PY, subprocess.list2cmdline(cmd))).encode("utf-8")
+
     def _spawn(kw):
         with open(log_path, "ab", buffering=0) as fh:
             return subprocess.Popen(
@@ -534,30 +564,76 @@ def tool_start_job(args):
     else:
         attempts = [("new_session", "posix"), ("none", "noop")]
 
-    proc, isolation, last_err = None, "none", None
-    for label, flag in attempts:
-        try:
-            if os.name == "nt":
-                proc = _spawn({"creationflags": flag})
-            elif flag == "posix":
-                proc = _spawn({"start_new_session": True})
-            else:
-                proc = _spawn({})
-            isolation = label
-            break
-        except OSError as exc:
-            last_err = exc
-    if proc is None:
-        return f"错误：启动失败 {last_err}"
+    def _launch():
+        proc, isolation, last_err = None, "none", None
+        for label, flag in attempts:
+            try:
+                if os.name == "nt":
+                    proc = _spawn({"creationflags": flag})
+                elif flag == "posix":
+                    proc = _spawn({"start_new_session": True})
+                else:
+                    proc = _spawn({})
+                isolation = label
+                break
+            except OSError as exc:
+                last_err = exc
+        return proc, isolation, last_err
 
-    # 立刻死掉的进程必须当场报出来。解释器不对、脚本路径错、参数非法，都会在
-    # 一两秒内抛 traceback 退出；如果直接把 job_id 返给调用方，对方会以为在跑，
-    # 等几十秒才发现日志里只有一行 ModuleNotFoundError。
-    time.sleep(1.2)
-    if proc.poll() is not None:
-        tail = log_tail(log_path, 8)
-        return (f"错误：任务启动后立刻退出（退出码 {proc.returncode}），没有真正开始。\n"
-                f"{chr(10).join(tail) or '（日志为空）'}")
+    def _wait_first_output(proc, base_bytes, seconds=5.0):
+        """等子进程吐第一行日志，或者退出。
+
+        以前固定 sleep 1.2 秒：慢一点的机器上 run_book 还在读 chapters.json（几百 KB
+        到几 MB），会被误判成「没起来」；而真正起不来的进程又只留一句空日志。
+        改成「有输出就算起来，退出就算失败」，两头都不拍脑袋。
+        """
+        deadline = time.time() + seconds
+        while time.time() < deadline:
+            if proc.poll() is not None:
+                return
+            try:
+                if os.path.getsize(log_path) > base_bytes:
+                    return
+            except OSError:
+                pass
+            time.sleep(0.15)
+
+    proc, isolation, last_err = None, "none", None
+    for attempt in range(2):
+        try:
+            with open(log_path, "ab", buffering=0) as fh:
+                fh.write(header)
+        except OSError as exc:
+            return "错误：写不了任务日志 %s：%r" % (log_path, exc)
+        base = os.path.getsize(log_path)
+
+        proc, isolation, last_err = _launch()
+        if proc is None:
+            return ("错误：启动失败 %s\n命令：%s"
+                    % (last_err, subprocess.list2cmdline(cmd)))
+
+        started_at = time.time()
+        _wait_first_output(proc, base)
+        # 已经有输出也别立刻算成功：起来就秒退的进程（参数非法、缺文件）会在
+        # 吐完一行错误后马上退出，必须再观察一小会儿才敢把 job_id 交给调用方。
+        while proc.poll() is None and time.time() < started_at + 1.5:
+            time.sleep(0.15)
+        if proc.poll() is None:
+            break
+
+        # 进程醒了就死、且除了启动头一个字都没写：这是解释器层面没起来。
+        # 这类失败是瞬时的（杀软扫描、DLL 初始化争用），隔半秒重试一次通常能过；
+        # 两次都这样就带上自检结果，别只说「立刻退出」。
+        if attempt == 0 and os.path.getsize(log_path) <= base:
+            log("%s 的子进程无输出退出，重试一次" % job_id)
+            time.sleep(0.5)
+            continue
+
+        tail = log_tail(log_path, 10)
+        detail = ("\n".join(tail) if os.path.getsize(log_path) > base
+                  else python_probe())
+        return ("错误：任务启动后立刻退出（退出码 %s），没有真正开始。\n"
+                "日志：%s\n%s" % (proc.returncode, log_path, detail))
 
     job = {
         "job_id": job_id, "book": book, "pid": proc.pid, "started": now(),

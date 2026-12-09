@@ -585,7 +585,7 @@ input[type=range]::-webkit-slider-thumb{
     <div class="sidebar-foot">
       <div class="engine-card">
         <div class="engine-row"><i class="dot live"></i>Qwen3-TTS 1.7B</div>
-        <div class="engine-meta">RTX 4060 Ti · 8GB<br>VoiceDesign · 12Hz</div>
+        <div class="engine-meta"><span id="vramGpuName">RTX 4060 Ti · 8GB</span><br>VoiceDesign · 12Hz</div>
         <div class="vram"><i id="vramBar"></i></div>
         <div class="engine-meta" id="vramText" style="margin-top:5px">显存 — / — GB</div>
       </div>
@@ -757,6 +757,23 @@ input[type=range]::-webkit-slider-thumb{
     <div class="modal-foot">
       <button class="btn" data-act="close-reset">取消</button>
       <button class="btn btn-danger" data-act="do-reset">清除所有数据</button>
+    </div>
+  </div>
+</div>
+
+<!-- 启动失败：内核返回的报错往往多行（退出码 + 日志尾部），一行 toast 会把关键信息吃掉 -->
+<div class="modal-mask" id="jobErrMask">
+  <div class="modal">
+    <div class="modal-head">
+      <h3>任务没有启动</h3>
+      <p>后台进程起来就退出了，下面是内核返回的原始信息</p>
+    </div>
+    <div class="modal-body">
+      <pre id="jobErrText" style="white-space:pre-wrap;word-break:break-word;font-size:11.5px;line-height:1.7;background:#141419;color:#e6e6ea;border-radius:8px;padding:11px 12px;margin:0;max-height:46vh;overflow:auto"></pre>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" data-act="copy-job-err">复制</button>
+      <button class="btn btn-primary" data-act="close-job-err">知道了</button>
     </div>
   </div>
 </div>
@@ -1053,11 +1070,38 @@ async function postJSON(url, body) {
   }
 }
 
+// 启动失败的报错是多行的（退出码 / 日志尾部 / 解释器自检），单行 toast 只显示第一行，
+// 等于把最有用的信息丢掉。多行就开弹窗，完整可复制。
+function showJobError(text) {
+  const box = $('jobErrText');
+  if (!box) { toast(String(text || '未知错误').split('\n')[0]); return; }
+  box.textContent = String(text || '未知错误');
+  $('jobErrMask').classList.add('on');
+}
+
+function submitJob(body, pendingText) {
+  toast(pendingText || '正在启动…');
+  postJSON('/api/jobs', body).then(r => {
+    if (r.ok) {
+      // 启动成功再关弹窗：失败时留在原地，用户改个范围/模式就能重试，
+      // 不用把前面的选择重新填一遍。
+      $('modalMask').classList.remove('on');
+      toast('已启动：' + r.job_id);
+      refresh().then(() => goto('jobs'));
+      return;
+    }
+    const msg = String(r.error || '未知错误');
+    if (msg.indexOf('\n') >= 0) showJobError(msg);
+    else toast('启动失败：' + msg);
+  });
+}
+
 async function refresh() {
   try {
     const r = await fetch('/api/state', {cache: 'no-store'});
     if (r.ok) applyState(await r.json());
   } catch (e) { /* 忽略，保留当前数据 */ }
+  refreshGpu();
   render();
 }
 
@@ -2756,9 +2800,9 @@ function viewSettings() {
         '<div class="sys-grid">' +
           sysItem('项目根目录', sysInfo.root, 'small') +
           (gpu
-            ? '<div class="sys-item"><div class="k">GPU</div><div class="v">' + escAttr(gpu.name) + '</div>' +
-              '<div class="meter"><i style="width:' + gpuPct + '%"></i></div>' +
-              '<div class="k" style="margin-top:5px">' + gpu.used_mb + ' / ' + gpu.total_mb +
+            ? '<div class="sys-item"><div class="k">GPU</div><div class="v" id="sysGpuName">' + escAttr(gpu.name) + '</div>' +
+              '<div class="meter"><i id="sysGpuBar" style="width:' + gpuPct + '%"></i></div>' +
+              '<div class="k" id="sysGpuText" style="margin-top:5px">' + gpu.used_mb + ' / ' + gpu.total_mb +
               ' MB · 占用 ' + gpu.util + '%</div></div>'
             : '<div class="sys-item"><div class="k">GPU</div><div class="v">未检测到</div></div>') +
           '<div class="sys-item"><div class="k">磁盘剩余</div><div class="v">' +
@@ -2924,6 +2968,40 @@ function setPbIcon(on) {
 }
 
 /* ---------------- 渲染与路由 ---------------- */
+/* 显存：任务跑起来/停下时占用变化很大，只在打开页面时取一次会一直显示旧数字，
+   所以单独轮询 /api/gpu（轻接口）。取不到（服务没起/没有 N 卡）就明说，别留旧值。 */
+function paintVram(gpu) {
+  const bar = $('vramBar'), txt = $('vramText'), name = $('vramGpuName');
+  if (!bar || !txt) return;
+  if (!gpu || !gpu.total_mb) {
+    bar.style.width = '0%';
+    txt.textContent = '显存 未检测到';
+    if (name) name.textContent = '未检测到 NVIDIA GPU';
+    return;
+  }
+  const pct = Math.max(0, Math.min(100, Math.round(gpu.used_mb / gpu.total_mb * 100)));
+  bar.style.width = pct + '%';
+  txt.textContent = '显存 ' + (gpu.used_mb / 1024).toFixed(1) + ' / ' +
+    (gpu.total_mb / 1024).toFixed(1) + ' GB · 占 ' + pct + '%';
+  if (name) name.textContent = String(gpu.name || 'GPU') + ' · ' +
+    Math.round(gpu.total_mb / 1024) + 'GB';
+  // 设置页开着的时候也一起更新，别让「运行环境」卡在打开页面那一刻
+  const sBar = $('sysGpuBar'), sTxt = $('sysGpuText');
+  if (sBar) sBar.style.width = pct + '%';
+  if (sTxt) sTxt.textContent = gpu.used_mb + ' / ' + gpu.total_mb +
+    ' MB · 占用 ' + (gpu.util || 0) + '%';
+}
+
+async function refreshGpu() {
+  try {
+    const r = await fetch('/api/gpu', {cache: 'no-store'});
+    if (!r.ok) return;
+    const d = await r.json();
+    if (SETTINGS && SETTINGS.system) SETTINGS.system.gpu = d.gpu || null;
+    paintVram(d.gpu);
+  } catch (e) { /* 服务没起：保留当前显示，不把「未检测到」当成结论 */ }
+}
+
 const VIEW_TITLE = {overview:'总览', books:'书目', jobs:'任务', voices:'音色库', outputs:'成品库', cast:'选角', trash:'回收站', settings:'设置'};
 
 function render() {
@@ -2965,14 +3043,8 @@ function render() {
   const trashBadge = $('navTrash');
   if (trashBadge) trashBadge.textContent = TRASH.length;
 
-  // 侧栏显存条用 nvidia-smi 的实测值，不再写死
-  const gpuInfo = SETTINGS && SETTINGS.system && SETTINGS.system.gpu;
-  if (gpuInfo && $('vramBar')) {
-    const pct = Math.round(gpuInfo.used_mb / gpuInfo.total_mb * 100);
-    $('vramBar').style.width = pct + '%';
-    $('vramText').textContent = '显存 ' + (gpuInfo.used_mb / 1024).toFixed(1) +
-      ' / ' + (gpuInfo.total_mb / 1024).toFixed(1) + ' GB';
-  }
+  // 侧栏显存条用 nvidia-smi 的实测值，不再写死（演示模式没有服务，保留静态文案）
+  if (SETTINGS) paintVram(SETTINGS.system && SETTINGS.system.gpu);
 
   $('root').scrollTop = 0;
 
@@ -3076,17 +3148,7 @@ document.addEventListener('click', (e) => {
     if (!LIVE) { toast('演示模式：需要启动 Web 服务'); return; }
     if (!window.confirm('重跑《' + c.book + '》第 ' + c.num + ' 章？\n\n' +
                         '会重新标注并合成，覆盖现有剧本和音频，大约需要 15 分钟 GPU 时间。')) return;
-    toast('正在提交重跑…');
-    postJSON('/api/jobs', {
-      book: c.book, chapters: String(c.num), force: true
-    }).then(r => {
-      if (r.ok) {
-        toast('已启动：' + r.job_id);
-        refresh().then(() => goto('jobs'));
-      } else {
-        toast('启动失败：' + String(r.error || '').split('\n')[0]);
-      }
-    });
+    submitJob({book: c.book, chapters: String(c.num), force: true}, '正在提交重跑…');
     return;
   }
 
@@ -3173,24 +3235,15 @@ document.addEventListener('click', (e) => {
     const modeEl = document.querySelector('#mModes .mode.on');
     const mode = modeEl ? modeEl.dataset.mode : 'full';
     const force = $('mForce').classList.contains('on');
-    $('modalMask').classList.remove('on');
     if (!LIVE) {
       toast('演示模式：请用「启动Web控制台.bat」打开页面后再提交任务');
       return;
     }
-    toast('正在启动《' + book + '》…');
-    postJSON('/api/jobs', {
+    submitJob({
       book: book, chapters: range, tempo: tempo, force: force,
       annotate_only: mode === 'annotate',
       skip_annotate: mode === 'synth'
-    }).then(r => {
-      if (r.ok) {
-        toast('已启动：' + r.job_id);
-        refresh().then(() => goto('jobs'));
-      } else {
-        toast('启动失败：' + String(r.error || '未知错误').split('\n')[0]);
-      }
-    });
+    }, '正在启动《' + book + '》…');
     return;
   }
 
@@ -3200,11 +3253,7 @@ document.addEventListener('click', (e) => {
     if (!LIVE) { toast('演示模式：需要先启动 Web 服务'); return; }
     if (!num) { toast('找不到可续跑的章节'); return; }
     if (!window.confirm('从《' + book + '》第 ' + num + ' 章开始续跑？\n任务在后台进程执行，会占用 GPU。')) return;
-    toast('正在启动…');
-    postJSON('/api/jobs', {book: book, chapters: num}).then(r => {
-      if (r.ok) { toast('已启动：' + r.job_id); refresh(); }
-      else toast('启动失败：' + String(r.error || '').split('\n')[0]);
-    });
+    submitJob({book: book, chapters: num}, '正在启动…');
     return;
   }
 
@@ -3282,6 +3331,18 @@ document.addEventListener('click', (e) => {
       if (state.view === 'settings') refreshModelRows();
       toast('已刷新模型状态');
     });
+    return;
+  }
+
+  if (act === 'close-job-err') { $('jobErrMask').classList.remove('on'); return; }
+  if (act === 'copy-job-err') {
+    const text = $('jobErrText').textContent || '';
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(() => toast('已复制报错信息'))
+        .catch(() => toast('复制失败，请手动选中'));
+    } else {
+      toast('剪贴板不可用，请手动选中');
+    }
     return;
   }
 
@@ -3592,11 +3653,16 @@ $('modalMask').addEventListener('click', (e) => {
   if (e.target === $('modalMask')) $('modalMask').classList.remove('on');
 });
 
+$('jobErrMask').addEventListener('click', (e) => {
+  if (e.target === $('jobErrMask')) $('jobErrMask').classList.remove('on');
+});
+
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     $('drawerMask').classList.remove('on');
     $('drawer').classList.remove('on');
     $('modalMask').classList.remove('on');
+    $('jobErrMask').classList.remove('on');
   }
 });
 
@@ -3608,12 +3674,20 @@ async function loadPreflight() {
   if (!box) return;
   const book = $("mBook").value;
   if (!book) { box.innerHTML = ""; return; }
+  const btn = document.querySelector("[data-act=\"submit-job\"]");
+  // 先把按钮放开：上一次检查不合格留下的 disabled 不能锁死，服务临时不可用也不能锁死
+  if (btn) btn.disabled = false;
   box.innerHTML = "<div style=\"font-size:11.5px;color:var(--ink-3)\">检查前置数据…</div>";
   let p = {};
   try {
     const r = await fetch("/api/preflight?book=" + encodeURIComponent(book), {cache: "no-store"});
     if (r.ok) p = ((await r.json()).preflight) || {};
-  } catch (e) { box.innerHTML = ""; return; }
+    else throw new Error("HTTP " + r.status);
+  } catch (e) {
+    box.innerHTML = "<div class=\"note\" style=\"border-color:#f0cfcb;background:var(--err-bg);color:var(--err)\">" +
+      "前置检查没跑起来（" + escAttr(String(e).split('\n')[0]) + "）。服务可能没在运行，已允许直接尝试启动。</div>";
+    return;
+  }
   const items = p.items || [];
   box.innerHTML = "<div class=\"del-list\">" +
     items.map(i => "<div style=\"display:flex;gap:8px;padding:2px 0\">" +
@@ -3626,7 +3700,6 @@ async function loadPreflight() {
       : ((p.warnings || []).length
         ? "<div class=\"note\" style=\"margin-top:9px;border-color:#f2e0b8;background:#fdf7e8;color:#8a6100\">打 ! 的不影响开始，但音色缺失会让合成阶段失败——建议先去音色库补齐再跑。</div>"
         : ""));
-  const btn = document.querySelector("[data-act=\"submit-job\"]");
   if (btn) btn.disabled = !!p.blocked;
 }
 
@@ -3798,6 +3871,8 @@ async function boot() {
   if ((MODELS || []).some(m => m.downloading)) pollModels();
   // 选角数据只用于侧栏徽标和选角页，失败也不影响其它页面
   loadCast(state.book).then(() => { if (state.view === 'cast') render(); });
+  await refreshGpu();
+  setInterval(refreshGpu, 10000);
   render();
 }
 

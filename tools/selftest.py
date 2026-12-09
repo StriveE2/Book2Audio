@@ -187,6 +187,14 @@ def group_get():
         "来源=%s / GPU=%s" % (llm.get("key_source"), gpu_txt[:22]), "GET")
     rec("  settings 含后期参数", bool(d.get("post")), str(d.get("post"))[:40], "GET")
 
+    # 侧栏显存走单独接口，每 10 秒拉一次；字段缺了前端就没法算占用比例
+    st, _, d = http("/api/gpu", timeout=20)
+    g2 = d.get("gpu")
+    rec("GET /api/gpu 显存实时值", st == 200 and d.get("ok") is True and
+        (g2 is None or all(k in g2 for k in ("name", "used_mb", "total_mb", "util"))),
+        "没有 N 卡" if g2 is None else "%s %s/%s MB" % (
+            g2.get("name"), g2.get("used_mb"), g2.get("total_mb")), "GET")
+
     st, _, d = http("/api/models", timeout=40)
     mods = d.get("models") or []
     rec("GET /api/models", st == 200 and len(mods) == 3,
@@ -312,6 +320,32 @@ def group_post(books):
     st, _, d = http("/api/jobs", "POST", {"book": "不存在的书"})
     rec("POST /api/jobs 无效书名 → 拒绝", st in (200, 400) and d.get("ok") is False,
         str(d.get("error"))[:44], "POST")
+
+    # 真的把子进程拉起来，但选一个不存在的章号让它立刻退出：既验证「启动失败
+    # 会把原因带回来」，又不会真的标注/合成。以前这种情况只回一句「立刻退出」，
+    # 日志还是 0 字节，用户完全没法自查。
+    try:
+        st, _, d = http("/api/jobs", "POST",
+                        {"book": bk, "chapters": "99999", "skip_annotate": True},
+                        timeout=90)
+        err = str(d.get("error") or "")
+        rec("POST /api/jobs 启动失败 → 带日志与原因",
+            d.get("ok") is False and "日志：" in err and "没有选中任何章节" in err,
+            err.splitlines()[0] if err else "无错误信息", "POST")
+        jobs_dir = getattr(P, "JOBS_DIR", os.path.join(ROOT, "outputs", "_jobs"))
+        leftover = [f for f in (os.listdir(jobs_dir) if os.path.isdir(jobs_dir) else [])
+                    if f.startswith(bk + "_") and f.endswith(".json")]
+        rec("  失败的任务不写入任务记录", not leftover, "%d 条" % len(leftover), "POST")
+    finally:
+        # 探针日志清掉，别在 logs/jobs 里越积越多
+        job_logs = getattr(P, "JOBS_LOGS", os.path.join(ROOT, "logs", "jobs"))
+        if os.path.isdir(job_logs):
+            for f in os.listdir(job_logs):
+                if f.startswith(bk + "_") and f.endswith(".log"):
+                    try:
+                        os.remove(os.path.join(job_logs, f))
+                    except OSError:
+                        pass
 
     st, _, d = http("/api/jobs/stop", "POST", {})
     rec("POST /api/jobs/stop 缺 job_id → 拒绝", st in (200, 400) and d.get("ok") is False,

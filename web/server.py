@@ -2160,6 +2160,11 @@ class Handler(BaseHTTPRequestHandler):
             if path.startswith("/api/reset/preview"):
                 self._json({"ok": True, "preview": reset_preview()})
                 return
+            if path.startswith("/api/gpu"):
+                # 侧栏显存每 10 秒拉一次。单独开一个轻接口，避免为了一个数字
+                # 反复生成整份设置负载（里面还要读配置、算磁盘）。
+                self._json({"ok": True, "gpu": gpu_info()})
+                return
             if path.startswith("/api/preflight"):
                 q = urlparse(self.path).query
                 params = dict(p.split("=", 1) for p in q.split("&") if "=" in p)
