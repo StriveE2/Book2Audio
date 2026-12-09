@@ -306,8 +306,10 @@ button{font-family:inherit}
 .step.done .dotc{background:var(--ok);border-color:var(--ok);color:#fff}
 .step.done::after{background:var(--ok)}
 .step.now .dotc{background:var(--accent);border-color:var(--accent);color:#fff;box-shadow:0 0 0 4px rgba(75,83,214,.15)}
+.step.err .dotc{background:var(--err);border-color:var(--err);color:#fff}
+.step.err::after{background:var(--err)}
 .step .lbl{font-size:10.5px;color:var(--ink-3);text-align:center}
-.step.done .lbl,.step.now .lbl{color:var(--ink-2);font-weight:500}
+.step.done .lbl,.step.now .lbl,.step.err .lbl{color:var(--ink-2);font-weight:500}
 
 .term{
   background:#141419;border-radius:10px;padding:12px 14px;
@@ -1703,7 +1705,6 @@ function jobsListHtml() {
 function jobsDetailHtml() {
   const job = JOBS[Math.min(state.job, JOBS.length - 1)];
   if (!job) return '';
-  const pct = job.targets ? job.done / job.targets * 100 : 0;
 
   // 「下一章」按目标书的全书进度算，不看本次任务的 target 范围——
   // 只补跑过 1 章的任务，job.current 是空的，不能拿它当下一章。
@@ -1730,28 +1731,14 @@ function jobsDetailHtml() {
       '<button class="btn btn-sm" data-act="copy-id" data-id="' + job.id + '">复制 ID</button>' +
       '<button class="btn btn-sm btn-danger" data-act="stop-job" data-id="' + job.id + '">终止</button></div>' +
 
-      '<div class="jd-grid" style="margin-top:14px">' +
-        jdCell('完成进度', job.done + ' / ' + fmtInt(job.targets)) +
-        jdCell('耗时', durationText(job)) +
-        jdCell('运行模式', job.mode === 'full' ? '完整流水线' : (job.mode || '—')) +
-        jdCell('语速', (job.tempo || 1) + 'x') +
-      '</div>' +
+      '<div id="jdProgress">' + jdProgressHtml(job) + '</div>' +
 
-      '<div style="margin-top:14px"><div class="bar" style="height:7px">' +
-      '<i class="seg-done" style="width:' + Math.max(pct, 0.3).toFixed(3) + '%"></i></div>' +
-      '<div style="display:flex;justify-content:space-between;margin-top:6px;font-size:11px;color:var(--ink-3)">' +
-      '<span>' + (job.started || '—') + '</span><span>' + (job.finished || (job.alive ? '进行中' : '—')) + '</span></div></div>' +
-
-      '<div class="steps" style="margin-top:16px">' +
-        step('done', '1', '解析分章') + step('done', '2', '人物确认') + step('done', '3', '音色分配') +
-        step('done', '4', '剧本标注') + step('done', '5', '合成') + step('done', '6', '后期') +
-        step('now', '7', '出片') +
-      '</div>' +
+      '<div class="steps" id="jobSteps" style="margin-top:16px">' + stepsHtml(job) + '</div>' +
     '</div></div>' +
 
     '<div class="panel"><div class="panel-head"><span class="panel-title">运行日志</span>' +
     '<span class="spacer"></span><span style="font-size:10.5px;color:var(--ink-3)">' + (job.log || '—') + '</span></div>' +
-    '<div class="panel-body" style="padding:11px"><div class="term" id="logBox">' + termInner() + '</div></div></div>' +
+    '<div class="panel-body" style="padding:11px"><div class="term" id="logBox">' + termInner(job.id) + '</div></div></div>' +
 
     '<div class="panel"><div class="panel-head"><span class="panel-title">下一章</span>' +
     '<span class="spacer"></span><span class="badge mute">未开始</span></div>' +
@@ -1772,27 +1759,68 @@ function jobsDetailHtml() {
 function jdCell(k, v) {
   return '<div class="jd-cell"><div class="k">' + k + '</div><div class="v">' + v + '</div></div>';
 }
+
+// 进度数字/进度条单独成块，轮询时只刷这一块，不重建日志框。
+function jdProgressHtml(job) {
+  if (!job) return '';
+  const pct = job.targets ? job.done / job.targets * 100 : 0;
+  return '<div class="jd-grid" style="margin-top:14px">' +
+      jdCell('完成进度', job.done + ' / ' + fmtInt(job.targets)) +
+      jdCell('耗时', durationText(job)) +
+      jdCell('运行模式', job.mode === 'full' ? '完整流水线' : (job.mode || '—')) +
+      jdCell('语速', (job.tempo || 1) + 'x') +
+    '</div>' +
+    '<div style="margin-top:14px"><div class="bar" style="height:7px">' +
+    '<i class="seg-done" style="width:' + Math.max(pct, 0.3).toFixed(3) + '%"></i></div>' +
+    '<div style="display:flex;justify-content:space-between;margin-top:6px;font-size:11px;color:var(--ink-3)">' +
+    '<span>' + (job.started || '—') + '</span><span>' + (job.finished || (job.alive ? '进行中' : '—')) + '</span></div></div>';
+}
 function step(cls, n, label) {
   return '<div class="step ' + cls + '"><div class="dotc">' + n + '</div><div class="lbl">' + label + '</div></div>';
 }
-function termInner() {
-  const L = [
-    ['10:07:09', 'info', 'run_book 启动 job=旧朝风云_20261204_100708 book=旧朝风云'],
-    ['10:07:11', '', '载入 chapters.json → 1614 章（跳过 1 项前置）'],
-    ['10:07:14', 'ok', '音色校验通过：14 角色命中，0 缺失'],
-    ['10:07:18', '', 'ch001 标注 llm 模式 → 68 段'],
-    ['10:08:02', 'ok', 'ch001 标注完成 44s  角色归因 100%'],
-    ['10:08:05', '', 'ch001 合成 68 段开始 (tempo 1.0)'],
-    ['10:22:47', 'ok', 'ch001 合成完成 14m42s → chapter001.wav'],
-    ['10:23:19', '', 'ch001 后期 -16 LUFS 标准化 + 限幅'],
-    ['10:24:11', 'ok', 'ch001 出片 → outputs/final/旧朝风云/chapter001.mp3  3.8MB'],
-    ['10:24:14', 'warn', 'ch002 标注待重试：LLM 请求超时，退避 3s'],
-    ['10:25:38', 'ok', '任务结束 1/1614 章 用时 18m32s']
-  ];
-  return L.map(r =>
-    '<div><span class="t">[' + r[0] + ']</span> ' +
-    (r[1] ? '<span class="' + r[1] + '">' + r[2] + '</span>' : '<span class="hl">' + r[2] + '</span>') +
-    '</div>').join('');
+
+// 7 步流水线：前 3 步是建任务前的准备（分章/人物/音色），后 4 步是每章循环。
+// 阶段只能从真实日志推断：内核会把 [标注] / [合成] / [后期] / 完成 N 章 依次写进日志文件。
+// 取日志里最后一次出现的阶段作为「当前步」，之前的是 done，之后的是 idle。
+const LOG_CACHE = Object.create(null);   // jobId -> 日志行数组
+
+function jobStage(lines) {
+  let phase = 0;   // 0=启动前 1=解析分章 2=人物确认 3=音色分配 4=标注 5=合成 6=后期 7=出片
+  for (const s of (lines || [])) {
+    if (/\[标注\]|标注 llm|标注完成/.test(s)) phase = Math.max(phase, 4);
+    if (/启动合成 worker|\[合成\]|\[worker\]|合成\s*\d+\s*段/.test(s)) phase = Math.max(phase, 5);
+    if (/\[后期\]|响度标准化|限幅/.test(s)) phase = Math.max(phase, 6);
+    if (/完成\s*\d+\s*章|任务结束|出片\s*→|\.mp3/.test(s)) phase = Math.max(phase, 7);
+  }
+  return phase;
+}
+
+function stepsHtml(job) {
+  if (!job) return '';
+  const lines = LOG_CACHE[job.id] || [];
+  let phase = jobStage(lines);
+  // 任务已完成：7 步全部 done；没日志但已有产出：至少走到出片。
+  const finished = !job.alive && (job.status === 'finished' || (job.targets > 0 && job.done >= job.targets));
+  if (finished) phase = 7;
+  else if (!phase && job.done > 0) phase = 7;
+  const failed = !job.alive && !finished && /失败|中止|error|Traceback/i.test(lines.join('\n'));
+  const labels = ['解析分章', '人物确认', '音色分配', '剧本标注', '合成', '后期', '出片'];
+  return labels.map((label, i) => {
+    const n = i + 1;
+    let cls = 'idle';
+    if (phase > n) cls = 'done';
+    else if (phase === n) cls = failed ? 'err' : (job.alive ? 'now' : 'done');
+    else if (phase >= 7) cls = 'done';
+    return step(cls, String(n), label);
+  }).join('');
+}
+
+function termInner(jobId) {
+  const lines = LOG_CACHE[jobId];
+  if (!lines || !lines.length) {
+    return '<div style="color:var(--ink-3)">正在读取运行日志…</div>';
+  }
+  return lines.map(renderLogLine).join('');
 }
 
 function renderLogLine(line) {
@@ -1808,16 +1836,58 @@ function renderLogLine(line) {
 }
 
 async function loadLog(jobId) {
-  const box = $('logBox');
-  if (!box || !jobId) return;
+  if (!jobId) return;
   try {
     const r = await fetch('/api/log?job=' + encodeURIComponent(jobId), {cache: 'no-store'});
     const d = await r.json();
-    if (d && d.ok && d.lines && d.lines.length) {
-      box.innerHTML = d.lines.map(renderLogLine).join('');
-      box.scrollTop = box.scrollHeight;  // 日志看尾部，第一条和最后一条都在视区外
+    if (!d || !d.ok) return;
+    const lines = Array.isArray(d.lines) ? d.lines : [];
+    const prev = LOG_CACHE[jobId] || [];
+    const changed = prev.length !== lines.length || prev[prev.length - 1] !== lines[lines.length - 1];
+    LOG_CACHE[jobId] = lines;
+    if (changed) {
+      const box = $('logBox');
+      if (box) {
+        const atTail = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+        box.innerHTML = termInner(jobId);
+        if (atTail) box.scrollTop = box.scrollHeight;
+      }
+      const cur = JOBS[Math.min(state.job, JOBS.length - 1)];
+      if (cur && cur.id === jobId) patch('jobSteps', stepsHtml(cur));
     }
-  } catch (e) { /* 保留兜底内容 */ }
+  } catch (e) { /* 保留上一次的日志内容 */ }
+}
+
+// 任务页实时刷新：只更新任务相关区域，不整页 render()，避免打断滚动和点击。
+// 和 pollModels / pollClone 同一个套路：2 秒一次，离开任务页就停。
+let JOB_TIMER = null;
+
+function stopJobPolling() {
+  if (JOB_TIMER) { clearInterval(JOB_TIMER); JOB_TIMER = null; }
+}
+
+function startJobPolling() {
+  if (JOB_TIMER) return;
+  JOB_TIMER = setInterval(async () => {
+    if (state.view !== 'jobs') { stopJobPolling(); return; }
+    let jobsChanged = false;
+    try {
+      const r = await fetch('/api/state', {cache: 'no-store'});
+      if (r.ok) {
+        const before = JSON.stringify(JOBS.map(j => [j.id, j.done, j.alive, j.status]));
+        applyState(await r.json());
+        jobsChanged = before !== JSON.stringify(JOBS.map(j => [j.id, j.done, j.alive, j.status]));
+      }
+    } catch (e) { return; }
+    if (state.view !== 'jobs') { stopJobPolling(); return; }
+    const job = JOBS[Math.min(state.job, JOBS.length - 1)];
+    if (jobsChanged) {
+      patch('jobsList', jobsListHtml());
+      // 详情里的进度/状态数字随 JOBS 变；日志和步骤条由 loadLog 单独增量更新。
+      patch('jdProgress', jdProgressHtml(job));
+    }
+    if (job) await loadLog(job.id);
+  }, 2000);
 }
 
 /* ---------------- 音色 ---------------- */
@@ -2861,6 +2931,9 @@ function render() {
                voices: viewVoices, outputs: viewOutputs, cast: viewCast,
                trash: viewTrash, settings: viewSettings};
   $('root').innerHTML = (map[state.view] || viewOverview)();
+
+  // 任务页要实时跟日志/进度；离开就停，别在后台空转
+  if (state.view === 'jobs' && LIVE) startJobPolling(); else stopJobPolling();
 
   document.querySelectorAll('.nav-item').forEach(el =>
     el.classList.toggle('active', el.dataset.view === state.view));

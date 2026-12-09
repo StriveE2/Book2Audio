@@ -185,6 +185,26 @@ function check(name, ok, detail) {
   check('删除意图带明细节清单', !!(del && del.items && del.items.length));
   check('删书带成品选项', !!(del && del.option && del.option.key === 'with_final'));
 
+  // 任务实时性：步骤条必须由真实日志推断，运行日志不能是硬编码示例。
+  const stepProbe = vm.runInContext(
+    '(function(){' +
+    'var fake={id:"probe",status:"running",alive:true,done:1,targets:10,mode:"full"};' +
+    'LOG_CACHE["probe"]=["[标注] 第1章","[合成] 第1章 12/60 段"];' +
+    'var a=stepsHtml(fake);' +
+    'LOG_CACHE["probe"]=["[标注] 第1章","[合成] 第1章","[后期] 响度标准化…","出片 → a.mp3"];' +
+    'var b=stepsHtml(fake);' +
+    'return {a:a,b:b};})()', sandbox);
+  check('步骤条随日志推进', stepProbe.a !== stepProbe.b &&
+        stepProbe.a.indexOf('step now') > -1 && stepProbe.b.indexOf('step done') > -1,
+        '标注/合成 → 出片');
+  const termProbe = vm.runInContext(
+    'LOG_CACHE["probe"]=["[标注] 第2章"]; termInner("probe")', sandbox);
+  check('运行日志读真实缓存', termProbe.indexOf('第2章') > -1 &&
+        termProbe.indexOf('10:07:09') === -1,
+        '不再显示硬编码示例日志');
+  check('任务页有实时轮询', page.indexOf('startJobPolling') > -1 &&
+        page.indexOf("fetch('/api/state'") > -1 && page.indexOf("fetch('/api/log?job='") > -1);
+
   // 清空数据后前端必须真的清空：曾经的 bug 是空数组时不更新，界面保留旧数据
   vm.runInContext("applyState({voices: [], books: [], jobs: []})", sandbox);
   const nv = vm.runInContext("VOICES.length", sandbox);
