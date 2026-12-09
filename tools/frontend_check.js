@@ -54,7 +54,7 @@ const sandbox = {
     body: makeEl('body'),
   },
   localStorage: {getItem() { return null; }, setItem() {}, removeItem() {}},
-  location: {hash: '', href: 'http://127.0.0.1:8765/'},
+  location: {hash: '', href: 'http://127.0.0.1:8788/'},
   navigator: {userAgent: 'node'},
   setTimeout() { return 0; }, clearTimeout() {}, setInterval() { return 0; }, clearInterval() {},
   fetch: async (url) => {

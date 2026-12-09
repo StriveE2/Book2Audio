@@ -16,7 +16,7 @@ import shutil
 import sys
 import urllib.request
 
-BASE = "http://127.0.0.1:8765"
+BASE = os.environ.get("B2A_URL") or "http://127.0.0.1:8788"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 import paths as P

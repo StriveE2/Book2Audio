@@ -13,7 +13,7 @@ title Book2Audio Web Console
 cd /d "%~dp0"
 
 set "PY=%~dp0envs\qwen3tts\Scripts\python.exe"
-set "PORT=8765"
+set "PORT=8788"
 
 if not exist "%PY%" goto :no_py
 if not exist "%~dp0web\server.py" goto :no_server
@@ -22,7 +22,7 @@ set "PYTHONUTF8=1"
 set "PYTHONIOENCODING=utf-8"
 
 rem If an instance already listens on the port, just open the browser.
-"%PY%" -c "import socket,sys;s=socket.socket();s.settimeout(0.3);sys.exit(0 if s.connect_ex(('127.0.0.1',8765))==0 else 1)" >nul 2>&1
+"%PY%" -c "import socket,sys;s=socket.socket();s.settimeout(0.3);sys.exit(0 if s.connect_ex(('127.0.0.1',8788))==0 else 1)" >nul 2>&1
 if not errorlevel 1 goto :already
 
 if "%LLM_API_KEY%"=="" goto :no_key

@@ -2432,7 +2432,8 @@ def main():
             pass
 
     host = "127.0.0.1"
-    prefer = 8765
+    # 8765 常被 IDE 的沙箱进程占用，默认换一个不容易撞的端口
+    prefer = int(os.environ.get("B2A_PORT") or 8788)
     open_browser = True
     argv = sys.argv[1:]
     for i, a in enumerate(argv):
@@ -2444,6 +2445,12 @@ def main():
             open_browser = False
 
     port = find_port(host, prefer)
+    if port != prefer:
+        # 静默换端口会让人以为「程序没起来」：浏览器还开着旧地址，连到的是别的程序
+        log("=" * 62)
+        log("[WARN] 端口 %d 已被其他程序占用，本次改用 %d" % (prefer, port))
+        log("[WARN] 请访问 http://%s:%d/ ，不要用旧地址" % (host, port))
+        log("=" * 62)
     url = "http://%s:%d/" % (host, port)
     httpd = ThreadingHTTPServer((host, port), Handler)
     httpd.daemon_threads = True

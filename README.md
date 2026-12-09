@@ -139,7 +139,7 @@ envs\qwen3tts\Scripts\python.exe tools\parse_novel.py --input D:\books\某书.ep
 
 ### 4. 启动
 
-双击 **`启动Web控制台.bat`**，浏览器自动打开 `http://127.0.0.1:8765/`。
+双击 **`启动Web控制台.bat`**，浏览器自动打开 `http://127.0.0.1:8788/`。
 
 首次使用先进「设置」页填 LLM 的 Base URL / 模型 / API Key，点「测试连接」确认能通。
 
