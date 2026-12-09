@@ -212,6 +212,13 @@ function check(name, ok, detail) {
   check("空数据能清空界面", nv === 0 && nb === 0,
         "voices=" + nv + " books=" + nb);
 
+  // 终止 vs 崩溃：状态文案必须区分，不能都显示"已结束"，否则用户分不清是自己
+  // 停掉的还是进程崩了。后端修复后 status 为 stopped/crashed，前端据此给准话。
+  const stoppedText = vm.runInContext('jobStateText({alive:false,status:"stopped"})', sandbox);
+  check('终止的任务显示已终止', stoppedText === '已终止', stoppedText);
+  const crashedText = vm.runInContext('jobStateText({alive:false,status:"crashed"})', sandbox);
+  check('崩溃的任务显示异常退出', crashedText === '异常退出', crashedText);
+
   const fail = checks.filter(c => !c.ok);
   checks.forEach(c => {
     console.log('  ' + (c.ok ? 'PASS' : 'FAIL') + ' ' + c.name + (c.detail ? '  ' + c.detail : ''));

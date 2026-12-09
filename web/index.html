@@ -1034,6 +1034,17 @@ function mmss(sec) {
   const m = Math.floor(sec / 60), s = Math.round(sec % 60);
   return m + ':' + String(s).padStart(2, '0');
 }
+// 任务状态文案：区分「已终止」（正常 stop_job）与「异常退出」（真崩溃）。
+// 之前只按 alive/finished 二分，终止和崩溃都显示"已结束"，用户分不清到底是被
+// 自己停掉的还是进程崩了。后端修复后 status 会是 stopped/crashed，这里据此给准话。
+function jobStateText(job) {
+  if (!job) return '—';
+  if (job.alive) return '运行中';
+  if (job.status === 'finished') return '已完成';
+  if (job.status === 'stopped') return '已终止';
+  if (job.status === 'crashed') return '异常退出';
+  return '已结束';
+}
 function durationText(job) {
   if (!job.started || !job.finished) return job.alive ? '运行中' : '—';
   const a = new Date(String(job.started).replace(' ', 'T'));
@@ -1563,7 +1574,8 @@ function overviewTaskCard(job) {
   const bookLeft = book ? Math.max(book.total - book.done.length -
     Object.keys(book.failed).length - Object.keys(book.cast).length, 0) : null;
   return '<div class="panel"><div class="panel-head"><span class="panel-title">最近任务</span>' +
-    (alive ? '<span class="badge busy">运行中</span>' : '<span class="badge mute">已结束</span>') +
+    (alive ? '<span class="badge busy">运行中</span>'
+           : '<span class="badge mute">' + jobStateText(job) + '</span>') +
     '<span class="spacer"></span>' +
     '<button class="btn btn-sm btn-ghost" data-act="goto" data-view="jobs">查看详情</button></div>' +
     '<div class="panel-body task-mini">' +
@@ -1769,7 +1781,7 @@ function jobsDetailHtml() {
         ? '<span class="badge busy"><i class="dot busy"></i>运行中</span>'
         : '<span class="badge ' + (job.status === 'finished' ? 'ok' : 'mute') + '"><i class="dot ' +
           (job.status === 'finished' ? 'live' : 'idle') + '"></i>' +
-          (job.status === 'finished' ? '已完成' : '已结束') + '</span>') +
+          jobStateText(job) + '</span>') +
       '<span style="font-family:Consolas,monospace;font-size:11.5px;color:var(--ink-3)">' + job.id + '</span>' +
       '<span style="flex:1"></span>' +
       '<button class="btn btn-sm" data-act="copy-id" data-id="' + job.id + '">复制 ID</button>' +

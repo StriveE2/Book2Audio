@@ -286,9 +286,12 @@ def job_progress(job):
     runner_pid = run.get("pid") if same_job else None
     launcher_alive = pid_alive(job.get("pid"))
     alive = launcher_alive or (pid_alive(runner_pid) if runner_pid else False)
-    if same_job and run.get("status") in ("finished", "stopped", "nothing_to_do"):
-        # 已经到终态了还说进程存活，只能是 pid 被系统复用到别的进程上。
-        # 这种误报会让调用方以为任务还在跑。
+    # job 记录或 state 已到终态，却仍探测到「存活」，只能是 pid 被系统复用到别的
+    # 进程上了。这种误报会让「已终止」的任务一直显示运行中。job 记录里的 stopped
+    # 是 stop_job 明确写下的终态，最可信，必须一并采信。
+    job_terminal = job.get("status") in ("stopped", "finished", "failed")
+    if job_terminal or (same_job and run.get("status") in
+                        ("finished", "stopped", "nothing_to_do")):
         alive = False
 
     done = [n for n in targets if (chs.get(str(n)) or {}).get("status") == "done"]
@@ -314,7 +317,13 @@ def job_progress(job):
     age = time.time() - float(job.get("epoch") or 0)
     if same_job:
         status = run.get("status") or "unknown"
-        if status == "running" and not alive:
+        if job.get("status") == "stopped" and not alive:
+            # 正常 stop_job：job 记录已写 stopped。run_book 被 taskkill /F 强杀，
+            # 它的 finally 来不及把 state.run.status 从 running 改成 stopped，于是
+            # state 残留 running。若只看 state 会误判成 crashed（任务页显示"已崩溃"）。
+            # 这里以 job 记录的终态为准，正常终止才和真崩溃区分得开。
+            status = "stopped"
+        elif status == "running" and not alive:
             # 进程没了但状态还写着 running：被强杀或崩溃，run_book 的 finally
             # 没机会执行。不能让它一直显示"运行中"，否则前端永远转圈。
             status = "crashed"
@@ -363,6 +372,8 @@ def render_progress(p):
     if p["status"] == "crashed":
         lines.append("注意：进程已不存在但状态停在运行中，可能被强制终止或崩溃。"
                      "重新 start_job 会从断点继续。")
+    if p["status"] == "stopped":
+        lines.append("任务已终止，已完成章节保留，重新 start_job 会断点续跑。")
     if p["status"] == "superseded":
         lines.append("注意：这本书后来又有新任务运行过，本任务的进度已被覆盖，请查最新 job。")
     if p["current"]:
@@ -732,6 +743,23 @@ def tool_stop_job(args):
     time.sleep(1.5)
     job.update(status="stopped", stopped=now())
     save_json(os.path.join(JOBS_DIR, f"{job_id}.json"), job)
+
+    # 双保险之二：顺手把 state 的 run.status 也改成 stopped。run_book 被 taskkill /F
+    # 强杀时它的 finally 来不及执行，state.run.status 会一直停在 running；不回写的话，
+    # 任何只看 state 的消费者（前端、MCP 文本）都会把它当成"崩溃"。只在 state 确实
+    # 属于本任务时回写，避免覆盖后来新任务写下的状态。
+    state_path = job.get("state") or os.path.join(
+        STATE_DIR, f"{job.get('book')}.json")
+    state = load_json(state_path, None)
+    if isinstance(state, dict):
+        run = state.get("run") or {}
+        if not run.get("job_id") or run.get("job_id") == job_id:
+            run["status"] = "stopped"
+            run["stopped"] = run.get("stopped") or now()
+            run["finished"] = run.get("finished") or now()
+            state["run"] = run
+            save_json(state_path, state)
+
     ok = "已终止" if not pid_alive(pid) else "仍未退出，请检查"
     return (f"job {job_id}（pid {pid}）：{ok}。\n"
             f"已完成的章节不会丢，下次启动会自动从断点继续。")

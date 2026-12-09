@@ -736,6 +736,72 @@ def group_frontend_runtime():
             os.remove(tmp)
 
 
+def group_stop_state():
+    """终止/崩溃/完成三种终态的状态一致性（坑#2 回归）。
+
+    stop_job 用 taskkill /F 强杀 run_book，它的 finally 来不及把 state.run.status
+    从 running 改成 stopped，state 会残留 running。若 job_progress 只看 state，
+    就会把"已终止"误判成"崩溃"。这里直接写 job 记录 + state 文件，走真实 /api/state
+    链路验证：job 记录的 stopped 终态必须被采信，同时真崩溃仍要判 crashed。
+    """
+    print("\n[8] 停止/崩溃的状态一致性")
+    book = "__fixture_jobstatus__"
+    job_id = "__fixture_jobstatus_job__"
+    state_file = os.path.join(P.STATE_DIR, book + ".json")
+    job_file = os.path.join(P.JOBS_DIR, job_id + ".json")
+
+    def write_state(run_status):
+        os.makedirs(P.STATE_DIR, exist_ok=True)
+        state = {"run": {"job_id": job_id, "status": run_status, "pid": 0,
+                         "targets": [1], "started": "2026-12-09 00:00:00"},
+                 "chapters": {"1": {"status": "running"}}}
+        io.open(state_file, "w", encoding="utf-8").write(
+            json.dumps(state, ensure_ascii=False))
+
+    def write_job(job_status):
+        os.makedirs(P.JOBS_DIR, exist_ok=True)
+        # started 用一个很晚的时间，保证排在 recent_jobs 的最前面，能被 /api/state 取到
+        job = {"job_id": job_id, "book": book, "pid": 0,
+               "started": "2099-01-01 00:00:00", "epoch": 0,
+               "status": job_status, "mode": "full", "log": "",
+               "state": state_file,
+               "range": {"from": None, "to": None, "only": [1]}}
+        io.open(job_file, "w", encoding="utf-8").write(
+            json.dumps(job, ensure_ascii=False))
+
+    def find_status():
+        _, _, d = http("/api/state", timeout=40)
+        j = next((x for x in (d.get("jobs") or [])
+                  if x.get("job_id") == job_id), None)
+        return (j or {}).get("status")
+
+    try:
+        # A) 正常终止：job 记录 stopped，state 残留 running（强杀没回写）
+        write_state("running")
+        write_job("stopped")
+        s = find_status()
+        rec("正常终止后状态=stopped（不误判崩溃）", s == "stopped",
+            "status=%s" % s, "停止")
+
+        # B) 真崩溃：job 记录仍 running，state running，进程已死 → 仍要判 crashed
+        write_state("running")
+        write_job("running")
+        s = find_status()
+        rec("真崩溃仍判 crashed", s == "crashed", "status=%s" % s, "停止")
+
+        # C) 正常完成：state 已是 finished，不受 job 残留 running 影响
+        write_state("finished")
+        write_job("running")
+        s = find_status()
+        rec("正常完成状态=finished", s == "finished", "status=%s" % s, "停止")
+    finally:
+        for f in (state_file, job_file):
+            try:
+                os.remove(f)
+            except OSError:
+                pass
+
+
 def group_reset():
     """清除所有数据。
 
@@ -827,6 +893,7 @@ def main():
         group_frontend()
         group_delete()
         group_frontend_runtime()
+        group_stop_state()
         group_reset()
     finally:
         remove_fixture()
