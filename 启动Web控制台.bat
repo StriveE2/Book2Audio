@@ -32,7 +32,11 @@ goto :run
 echo [ERROR] Interpreter not found:
 echo         %PY%
 echo.
-echo Please double-click "Repair-Env.bat" in the project root to fix the venv.
+echo This usually means the Python environment is NOT set up yet.
+echo First-time setup: run the first-install batch in the project root,
+echo   or see README "Quick Start" step 2.
+echo If you already had a working install and only renamed/moved the folder,
+echo   run the repair-env batch instead.
 echo.
 pause
 exit /b 1

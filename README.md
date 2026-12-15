@@ -123,14 +123,29 @@ envs\qwen3tts\Scripts\hf.exe download Qwen/Qwen3-TTS-12Hz-1.7B-Base ^
 
 ### 2. 重建 Python 环境
 
-仓库不含 `envs/`（venv 里存着绝对路径，换机器必然失效）。**在项目根目录**执行，用仓库自带的 uv 重建：
+> ⚠️ **从 Git / 压缩包分发的项目不含 `envs/`、`python/`、`models/` 这三个大目录**（均已写进 `.gitignore`，合计几十 GB）。所以**光点「修复环境」是不够的**：`修复环境.bat` 只在「已经有可用的 `envs/`、只是项目目录改了名/搬了家」时修路径，它**不会创建环境、不会装依赖、也不会下载模型**。
+
+**一键安装（推荐）：双击项目根目录的 `首次安装.bat`。** 它会自动完成：
+
+1. 找项目自带的 Python（若分发版不含 `python/`，则用 uv 现拉 CPython 3.10）；
+2. 创建 `envs\qwen3tts`；
+3. 安装 `requirements.txt`（含 CUDA 12.8 索引源）；
+4. 关键依赖导入自检，并提示后续步骤。
+
+脚本可反复运行，已就绪的环节会自动跳过。
+
+**或手动执行**（在项目根目录）：
 
 ```bat
-tools\uv.exe venv --python python\cpython-3.10.22-windows-x86_64-none\python.exe envs\qwen3tts
+tools\uv.exe venv --python 3.10 envs\qwen3tts
 tools\uv.exe pip install -r requirements.txt --python envs\qwen3tts\Scripts\python.exe
 ```
 
-`requirements.txt` 已经带好 CUDA 12.8 的索引源。如果版本冲突，改用 `requirements.lock.txt` 复现整套 92 个包。
+`--python 3.10` 会让 uv 自动获取 CPython 3.10；若你的分发版包含 `python\cpython-3.10.22-...\python.exe`，可把第一条命令改为指向该文件，省一次下载。
+
+`requirements.txt` 已带好 CUDA 12.8 的索引源。若版本冲突，改用 `requirements.lock.txt` 复现整套 92 个包。
+
+> 模型权重（12.7 GB，见第 1 步）**不在这里下载**：装完环境后到 Web「设置」页点下载即可，避免大文件把安装脚本卡死。
 
 ### 3. 放一本书并解析分章
 
@@ -224,10 +239,11 @@ Book2Audio/
 │   ├── qwen_audiobook/      中间 wav
 │   └── final/<书名>/        成品 mp3
 ├── scripts/<书名>/          剧本（标注产物，不提交）
-├── tools/                   内核脚本（llm_config.py 配置层、doctor.py 环境自检、selftest.py 系统体检）
+├── tools/                   内核脚本（llm_config.py 配置层、doctor.py 环境自检、install_env.py 首次安装、selftest.py 系统体检）
 ├── web/                     Web 控制台（server.py + index.html）
 ├── requirements.txt         直接依赖（torch 带 cu128 索引）
 ├── requirements.lock.txt    92 个包的完整快照
+├── 首次安装.bat             首次部署：建 venv、装依赖、自检（可反复运行）
 ├── 启动Web控制台.bat        起服务并打开浏览器
 └── 修复环境.bat             目录改名后修复 venv 路径
 ```
@@ -292,6 +308,8 @@ envs\qwen3tts\Scripts\python.exe tools\eval_acoustic.py 2     :: 声学验证（
 **启动报 `uv trampoline failed to spawn Python child process` 或 `No Python at '...'`**
 
 项目目录被改名或搬动过，venv 里记录的 base python 绝对路径失效了。双击 **`修复环境.bat`** 自动修好，不需要重装环境。
+
+> 注意区分：**`修复环境.bat` 只能修「已有 envs 的路径」**。如果是全新机器、根本没有 `envs/`（例如刚 `git clone` 或解压分发包），请改用 **`首次安装.bat`** 建环境和装依赖——修复环境在这种情况下建不出环境，只会提示「目录必需」。
 
 **`hf` / `pip` / `torchrun` 这类命令报同样的 trampoline 错误**
 
