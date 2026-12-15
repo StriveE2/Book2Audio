@@ -69,9 +69,12 @@ data/voices/audio/
 # ---------------------------------------------------------------------------
 .vscode/
 .idea/
+.workbuddy/
+_tmp_js/
 Thumbs.db
 desktop.ini
 *.bak
+*.bak_*
 *.tmp
 ~$*
 
