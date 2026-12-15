@@ -1835,18 +1835,28 @@ function step(cls, n, label) {
   return '<div class="step ' + cls + '"><div class="dotc">' + n + '</div><div class="lbl">' + label + '</div></div>';
 }
 
-// 7 步流水线：前 3 步是建任务前的准备（分章/人物/音色），后 4 步是每章循环。
-// 阶段只能从真实日志推断：内核会把 [标注] / [合成] / [后期] / 完成 N 章 依次写进日志文件。
-// 取日志里最后一次出现的阶段作为「当前步」，之前的是 done，之后的是 idle。
+// 每一步都必须对应一条真实日志标记，否则就是「幽灵步骤」（界面亮着、日志里啥也没有）。
+// 之前的 7 步里「人物确认/音色分配/解析分章」在 run_book 根本不写日志，
+// 于是永远停在灰色，与日志对不上。现在收敛为下面这 6 步，每步都由内核真实日志驱动：
+//   启动       ← [启动] 头 / 「选中 N 章」
+//   加载模型   ← 「启动合成 worker」/「加载…模型」/「就绪，等待任务」
+//   剧本标注   ← [标注]
+//   合成       ← [合成] / [worker] / 「合成 N 段」
+//   后期       ← [后期] / 「响度标准化」
+//   出片       ← 「出片 →」/「.mp3」/「完成 N 章」
+// 监控者（人/agent）看日志看到哪一步，进度条就亮到哪一步——这就是「步骤与日志对应」。
 const LOG_CACHE = Object.create(null);   // jobId -> 日志行数组
+const JOB_STEPS = ['启动', '加载模型', '剧本标注', '合成', '后期', '出片'];
 
 function jobStage(lines) {
-  let phase = 0;   // 0=启动前 1=解析分章 2=人物确认 3=音色分配 4=标注 5=合成 6=后期 7=出片
+  let phase = 0;   // 0=启动前；1..6 对应 JOB_STEPS
   for (const s of (lines || [])) {
-    if (/\[标注\]|标注 llm|标注完成/.test(s)) phase = Math.max(phase, 4);
-    if (/启动合成 worker|\[合成\]|\[worker\]|合成\s*\d+\s*段/.test(s)) phase = Math.max(phase, 5);
-    if (/\[后期\]|响度标准化|限幅/.test(s)) phase = Math.max(phase, 6);
-    if (/完成\s*\d+\s*章|任务结束|出片\s*→|\.mp3/.test(s)) phase = Math.max(phase, 7);
+    if (/\[启动\]|选中\s*\d+\s*章|待处理\s*\d+\s*章/.test(s)) phase = Math.max(phase, 1);
+    if (/启动合成 worker|加载.{0,6}模型|加载完成|就绪，等待任务/.test(s)) phase = Math.max(phase, 2);
+    if (/\[标注\]/.test(s)) phase = Math.max(phase, 3);
+    if (/\[合成\]|\[worker\]|合成\s*\d+\s*段/.test(s)) phase = Math.max(phase, 4);
+    if (/\[后期\]|响度标准化|限幅/.test(s)) phase = Math.max(phase, 5);
+    if (/出片\s*→|\.mp3|完成\s*\d+\s*章|任务结束/.test(s)) phase = Math.max(phase, 6);
   }
   return phase;
 }
@@ -1855,18 +1865,18 @@ function stepsHtml(job) {
   if (!job) return '';
   const lines = LOG_CACHE[job.id] || [];
   let phase = jobStage(lines);
-  // 任务已完成：7 步全部 done；没日志但已有产出：至少走到出片。
+  const last = JOB_STEPS.length;
+  // 任务已完成：全部 done；没读到日志但已有产出：视为已到出片。
   const finished = !job.alive && (job.status === 'finished' || (job.targets > 0 && job.done >= job.targets));
-  if (finished) phase = 7;
-  else if (!phase && job.done > 0) phase = 7;
+  if (finished) phase = last;
+  else if (!phase && job.done > 0) phase = last;
   const failed = !job.alive && !finished && /失败|中止|error|Traceback/i.test(lines.join('\n'));
-  const labels = ['解析分章', '人物确认', '音色分配', '剧本标注', '合成', '后期', '出片'];
-  return labels.map((label, i) => {
+  return JOB_STEPS.map((label, i) => {
     const n = i + 1;
     let cls = 'idle';
     if (phase > n) cls = 'done';
     else if (phase === n) cls = failed ? 'err' : (job.alive ? 'now' : 'done');
-    else if (phase >= 7) cls = 'done';
+    else if (phase >= last) cls = 'done';
     return step(cls, String(n), label);
   }).join('');
 }
@@ -1915,7 +1925,8 @@ async function loadLog(jobId) {
 }
 
 // 任务页实时刷新：只更新任务相关区域，不整页 render()，避免打断滚动和点击。
-// 和 pollModels / pollClone 同一个套路：2 秒一次，离开任务页就停。
+// 运行日志与步骤条统一按 3 秒刷新（与人工/agent tail 日志的节奏一致）。
+// 离开任务页立即停表，避免空转。
 let JOB_TIMER = null;
 
 function stopJobPolling() {
@@ -1943,7 +1954,7 @@ function startJobPolling() {
       patch('jdProgress', jdProgressHtml(job));
     }
     if (job) await loadLog(job.id);
-  }, 2000);
+  }, 3000);
 }
 
 /* ---------------- 音色 ---------------- */
@@ -2331,11 +2342,13 @@ function modelRow(m) {
 /* ---------------- 选角 ---------------- */
 let CAST = null;         // /api/cast 的快照
 let CAST_SEL = null;     // 当前选中的人物
-let CAST_FILTER = 'all'; // all / spoke / missing / unconfirmed
+let CAST_FILTER = 'roster'; // roster / all / spoke / missing / unconfirmed
 let CAST_Q = '';
 let CAST_BUILD = null;   // /api/cast/build 的状态
+let CAST_ANALYZE = null; // /api/cast/analyze 的状态（大模型分析进行态 + 已分析数）
 let CAST_LOADING = false;
 let _castTimer = null;
+let _castAnalyzeTimer = null;
 
 async function loadCast(book) {
   const b = book || state.book;
@@ -2354,6 +2367,7 @@ async function loadCast(book) {
     }
   }
   await loadCastBuild();
+  await loadCastAnalyze(b);
   const badge = $('navCast');
   if (badge) badge.textContent = CAST && CAST.stats ? CAST.stats.missing : '—';
 
@@ -2411,12 +2425,109 @@ function paintCastBuild() {
   if (box) box.innerHTML = castBuildBox();
 }
 
+// ---------- 大模型人物分析（读全书正文→定性格/身份/音色，规则只做初筛） ----------
+async function loadCastAnalyze(book) {
+  const b = book || (CAST && CAST.book) || state.book;
+  try {
+    const r = await fetch('/api/cast/analyze?book=' + encodeURIComponent(b), {cache: 'no-store'});
+    CAST_ANALYZE = r.ok ? await r.json() : null;
+  } catch (e) { CAST_ANALYZE = null; }
+  clearTimeout(_castAnalyzeTimer);
+  const st = CAST_ANALYZE && CAST_ANALYZE.status;
+  if (st && st.running) {
+    // 分析是纯 LLM 调用，几秒一个角色，3 秒刷一次进度；只局部重绘，别整页 render
+    _castAnalyzeTimer = setTimeout(async () => {
+      const was = st.running;
+      await loadCastAnalyze(b);
+      const now = CAST_ANALYZE && CAST_ANALYZE.status;
+      if (was && now && !now.running) {
+        await loadCast(b);              // 分析完，性格/音色设计已落库，重读整表
+        if (state.view === 'cast') render();
+      } else {
+        paintCastAnalyze();
+      }
+    }, 3000);
+  }
+}
+
+function castAnalyzeSummary() {
+  const A = CAST_ANALYZE || {};
+  const st = A.status || {};
+  const summ = A.summary || {};
+  const rosterN = ((CAST && CAST.characters) || []).filter(c => c.roster).length;
+  const analyzed = (summ.analyzed != null) ? summ.analyzed
+    : ((CAST && CAST.stats && CAST.stats.analyzed) || 0);
+  const total = summ.total || rosterN;
+  const errs = st.errors ? Object.keys(st.errors) : [];
+  return { A, st, summ, rosterN, analyzed, total, errs,
+           running: !!st.running,
+           llm_ready: (A.llm_ready != null) ? A.llm_ready
+             : !!(CAST && CAST.stats && CAST.stats.llm_ready) };
+}
+
+function paintCastAnalyze() {
+  const box = $('castAnalyzeBox');
+  if (box) box.innerHTML = castAnalyzeInner();
+}
+
+function castAnalyzeBox() {
+  return '<div id="castAnalyzeBox">' + castAnalyzeInner() + '</div>';
+}
+
+function castAnalyzeInner() {
+  const S = castAnalyzeSummary();
+  const { st, analyzed, total, errs, running, llm_ready } = S;
+  const model = st.model || S.summ.model || '';
+  const pct = running && st.total ? Math.round((st.done || 0) / st.total * 100)
+    : (total ? Math.round(analyzed / total * 100) : 0);
+  const done = running ? (st.done || 0) : analyzed;
+
+  let head;
+  if (running) {
+    head = '<span class="badge busy"><i class="dot live"></i>大模型分析中</span>' +
+      '<span style="font-size:11px;color:var(--ink-3)">' + done + ' / ' + (st.total || total) +
+      ' 个角色' + (st.current ? ' · 正在分析 ' + escAttr(st.current) : '') +
+      (model ? ' · ' + escAttr(model) : '') + '</span>';
+  } else if (!analyzed && !errs.length) {
+    head = '<span class="badge mute">尚未分析</span>' +
+      '<span style="font-size:11px;color:var(--ink-3)">用大模型读全书，判断每个角色的性格/身份/音色</span>';
+  } else {
+    head = '<span class="badge ' + (analyzed >= total && total ? 'ok' : 'warn') + '">已分析 ' +
+      analyzed + ' / ' + total + '</span>' +
+      '<span style="font-size:11px;color:var(--ink-3)">' +
+      (model ? escAttr(model) : '') + (st.finished ? ' · ' + escAttr(st.finished) : '') + '</span>';
+  }
+
+  const errLine = errs.length
+    ? '<div class="hint" style="color:var(--err,#c0392b);margin-top:6px">' +
+      errs.length + ' 个角色分析失败：' + escAttr(errs.slice(0, 6).join('、')) +
+      (errs.length > 6 ? ' 等' : '') + '</div>'
+    : '';
+
+  const btn = running
+    ? '<button class="btn btn-sm" disabled>分析中…</button>'
+    : '<button class="btn btn-sm' + (analyzed ? '' : ' btn-primary') + '" data-act="cast-analyze"' +
+      (llm_ready ? '' : ' disabled title="未配置大模型"') + '>' +
+      (analyzed ? '重新分析全部' : '大模型分析人物') + '</button>';
+
+  return '<div class="panel" style="margin-bottom:12px"><div class="panel-head">' +
+    '<span class="panel-title">人物分析</span>' + head +
+    '<span class="spacer"></span>' + btn + '</div>' +
+    '<div class="panel-body" style="padding:11px">' +
+    '<div class="bar" style="height:6px"><i class="seg-done" style="width:' + pct + '%"></i></div>' +
+    (llm_ready ? '' : '<div class="hint" style="margin-top:7px">未配置大模型：' +
+      '请到「设置」填好 base_url / model / Key。当前只能用规则初筛（性格与音色会不够贴）。</div>') +
+    errLine + '</div></div>';
+}
+
+
 function castRows() {
   if (!CAST) return [];
   let rows = CAST.characters || [];
+  if (CAST_FILTER === 'roster') rows = rows.filter(c => c.roster);
   if (CAST_FILTER === 'spoke') rows = rows.filter(c => c.lines > 0);
-  if (CAST_FILTER === 'missing') rows = rows.filter(c => c.lines > 0 && !c.has_wav);
-  if (CAST_FILTER === 'unconfirmed') rows = rows.filter(c => !c.confirmed);
+  if (CAST_FILTER === 'missing') rows = rows.filter(c => c.roster && !c.has_wav);
+  if (CAST_FILTER === 'unconfirmed') rows = rows.filter(c => c.roster && !c.voice_ok);
   const q = CAST_Q.trim();
   if (q) rows = rows.filter(c => c.name.indexOf(q) > -1);
   return rows;
@@ -2447,6 +2558,21 @@ function castDetail() {
   const age = c.age || v.age || '';
   const kind = c.kind || '';
   const sel = (val, cur) => '<option value="' + val + '"' + (val === cur ? ' selected' : '') + '>' + val + '</option>';
+
+  let analysisBlock = '';
+  if (c.analyzed || c.personality || c.identity || c.analysis_source) {
+    const srcLabel = c.analysis_source === 'llm'
+      ? ('大模型分析' + (c.analysis_model ? ' · ' + c.analysis_model : ''))
+      : (c.analysis_source === 'rule' ? '规则初筛（未经大模型）' : '');
+    analysisBlock =
+      '<div class="section-title" style="margin-top:0">分析结论</div>' +
+      '<div class="note info" style="margin-bottom:12px">' +
+      (srcLabel ? '<div style="font-size:11px;color:var(--ink-3);margin-bottom:6px">来源：' +
+        escAttr(srcLabel) + '</div>' : '') +
+      (c.identity ? '<div><b>身份</b>：' + escAttr(c.identity) + '</div>' : '') +
+      (c.personality ? '<div style="margin-top:4px"><b>性格</b>：' + escAttr(c.personality) + '</div>' : '') +
+      '</div>';
+  }
 
   const charForm =
     '<div class="section-title" style="margin-top:0">人物确认</div>' +
@@ -2516,44 +2642,60 @@ function castDetail() {
     '<span class="spacer"></span>' +
     '<span style="font-size:11px;color:var(--ink-3)">台词 ' + c.lines + ' 段 · 提及 ' +
     fmtInt(c.mention) + ' 次</span></div>' +
-    '<div class="panel-body">' + charForm + voiceForm + '</div></div>';
+    '<div class="panel-body">' + analysisBlock + charForm + voiceForm + '</div></div>';
 }
 
 function castMetricsHtml() {
   const s = CAST.stats || {total: 0, spoke: 0, with_voice: 0, missing: 0};
+  const roster = s.roster != null ? s.roster : s.spoke;
+  const confirmed = s.confirmed != null ? s.confirmed : 0;
+  const pending = s.pending_gen != null ? s.pending_gen : s.missing;
   return '<div class="metrics">' +
-    metric('候选人物', fmtInt(s.total), '解析出的人物', '') +
+    metric('出场角色', fmtInt(roster), '本书需要音色（含旁白）', '') +
+    metric('已确认', fmtInt(confirmed), confirmed >= roster && roster ? '全部已确认' : '人工试听确认',
+           confirmed >= roster && roster ? '' : '') +
+    metric('待生成音色', fmtInt(pending), pending ? '还没生成 wav' : '无缺口',
+           pending ? 'warn' : '') +
     metric('有台词', fmtInt(s.spoke), '剧本里真实出场', '') +
-    metric('已有音色', fmtInt(s.with_voice), 'outputs/cast', '') +
-    metric('缺音色', fmtInt(s.missing), s.missing ? '有台词但没音色' : '无缺口',
-           s.missing ? 'warn' : '') +
   '</div>';
 }
 
 function castChipsHtml() {
-  return [['all', '全部'], ['spoke', '有台词'], ['missing', '缺音色'],
-          ['unconfirmed', '未确认']]
+  return [['roster', '出场角色'], ['all', '全部'], ['spoke', '有台词'],
+          ['missing', '缺音色'], ['unconfirmed', '未确认']]
     .map(f => '<button class="chip' + (CAST_FILTER === f[0] ? ' on' : '') +
       '" data-act="cast-filter" data-k="' + f[0] + '">' + f[1] + '</button>').join('');
 }
 
 function castBannersHtml() {
   const chars = CAST.characters || [];
-  const needWav = chars.filter(c => c.lines > 0 && c.in_cast && !c.has_wav);
-  const needDesign = chars.filter(c => c.lines > 0 && !c.in_cast);
-  return '<div id="castBuildBox">' + castBuildBox() + '</div>' +
+  const roster = chars.filter(c => c.roster);
+  const needWav = roster.filter(c => c.in_cast && !c.has_wav);
+  const needDesign = roster.filter(c => !c.in_cast);
+  const needConfirm = roster.filter(c => c.has_wav && !c.voice_ok);
+  const names = arr => arr.slice(0, 8).map(c => c.name).join('、') + (arr.length > 8 ? ' 等' : '');
+  return castAnalyzeBox() +
+    '<div id="castBuildBox">' + castBuildBox() + '</div>' +
+    '<div class="note info" style="margin-bottom:12px;display:flex;align-items:center;gap:10px;flex-wrap:wrap">' +
+      '<span style="flex:1">本书出场角色 <b>' + roster.length + '</b> 个（含旁白）：' +
+        (needDesign.length ? '缺设计 ' + needDesign.length + ' 个；' : '') +
+        (needWav.length ? '待生成 ' + needWav.length + ' 个；' : '') +
+        (needConfirm.length ? '待确认 ' + needConfirm.length + ' 个；' : '') +
+        (!needDesign.length && !needWav.length && !needConfirm.length ? '音色已全部确认，可以开始任务' : '') +
+      '</span>' +
+      '<button class="btn btn-sm" data-act="cast-prepare-design">仅补设计</button>' +
+      '<button class="btn btn-sm btn-primary" data-act="cast-prepare">一键准备全书音色</button>' +
+    '</div>' +
     (needWav.length
-      ? '<div class="note info" style="margin-bottom:12px;display:flex;align-items:center;gap:10px">' +
+      ? '<div class="note" style="margin-bottom:12px;display:flex;align-items:center;gap:10px">' +
         '<span style="flex:1">' + needWav.length + ' 个角色已有音色设计但还没生成：' +
-        escAttr(needWav.slice(0, 8).map(c => c.name).join('、')) +
-        (needWav.length > 8 ? ' 等' : '') + '</span>' +
-        '<button class="btn btn-sm btn-primary" data-act="cast-build-missing">全部生成</button></div>'
+        escAttr(names(needWav)) + '</span>' +
+        '<button class="btn btn-sm btn-primary" data-act="cast-prepare">全部生成</button></div>'
       : '') +
     (needDesign.length
       ? '<div class="note" style="margin-bottom:12px">' + needDesign.length +
-        ' 个角色有台词但还没有音色设计，需要先填描述：' +
-        escAttr(needDesign.slice(0, 8).map(c => c.name).join('、')) +
-        (needDesign.length > 8 ? ' 等' : '') + '。在下方选中后填写。</div>'
+        ' 个角色还没有音色设计：' + escAttr(names(needDesign)) +
+        '。可点上方「一键准备全书音色」自动补设计。</div>'
       : '');
 }
 
@@ -2563,7 +2705,10 @@ function castTableHtml() {
   const trs = rows.length ? rows.map(c =>
     '<tr data-act="cast-pick" data-name="' + escAttr(c.name) + '"' +
     (c.name === CAST_SEL ? ' style="background:var(--surface-2)"' : '') + '>' +
-    '<td class="title">' + escAttr(c.name) + '</td>' +
+    '<td class="title">' + escAttr(c.name) +
+    (c.kind === '旁白' ? ' <span class="badge mute" style="font-size:9px">旁白</span>' : '') +
+    (c.gender_guess ? ' <span style="font-size:10px;color:#a86800" title="性别为推测，请人工复核">·推测</span>' : '') +
+    '</td>' +
     '<td class="r" style="width:70px">' + (c.lines ? c.lines : '—') + '</td>' +
     '<td style="width:118px">' + castVoiceBadge(c) + '</td>' +
     '<td style="width:66px">' + (c.confirmed
@@ -3536,13 +3681,50 @@ document.addEventListener('click', (e) => {
     }).then(() => render());
     return;
   }
+  if (act === 'cast-analyze') {
+    if (!CAST) return;
+    const S = castAnalyzeSummary();
+    if (!S.llm_ready) { toast('未配置大模型，请先到「设置」填好 base_url / model / Key'); return; }
+    const force = !!S.analyzed;
+    if (force && !window.confirm(
+        '将用大模型重新分析《' + CAST.book + '》全部出场角色（覆盖现有性格/音色设计，' +
+        '并需重新生成确认音色）。\n\n确定继续？')) return;
+    toast('已提交大模型分析，开始后请稍候…');
+    postJSON('/api/cast/analyze', {
+      book: (CAST && CAST.book) || state.book, force: force
+    }).then(async r => {
+      if (!r.ok) { toast('失败：' + String(r.error || '').split('\n')[0]); return; }
+      await loadCastAnalyze(CAST.book);
+      paintCastAnalyze();
+      toast('大模型分析已启动，进度见「人物分析」面板');
+    });
+    return;
+  }
+  if (act === 'cast-prepare' || act === 'cast-prepare-design') {
+    if (!CAST) return;
+    const generate = act === 'cast-prepare';
+    if (generate && !window.confirm(
+        '将为《' + CAST.book + '》全书出场角色自动补设计，并生成缺失的音色（会独占 GPU，可能耗时较长）。\n\n确定继续？')) return;
+    toast(generate ? '正在准备全书音色…' : '正在补全音色设计…');
+    postJSON('/api/cast/prepare', {
+      book: (CAST && CAST.book) || state.book, generate: generate, takes: 4
+    }).then(async r => {
+      if (!r.ok) { toast('失败：' + String(r.error || '').split('\n')[0]); return; }
+      toast('已补设计 ' + r.designed + ' 个' + (generate ? ('，开始生成 ' + r.need_generate + ' 个') : ''));
+      await loadCast(CAST.book);
+      await loadCastBuild();
+      render();
+    });
+    return;
+  }
   if (act === 'cast-build' || act === 'cast-build-missing') {
     let roles;
     if (act === 'cast-build') {
       roles = CAST_SEL ? [CAST_SEL] : [];
     } else {
+      // 「全部生成」覆盖 roster 里「有设计但缺 wav」的角色（不再只看已标注 lines>0）
       roles = (CAST.characters || [])
-        .filter(c => c.lines > 0 && c.in_cast && !c.has_wav)
+        .filter(c => c.roster && c.in_cast && !c.has_wav)
         .map(c => c.name);
     }
     if (!roles.length) { toast('没有可生成的角色'); return; }
@@ -3690,9 +3872,14 @@ async function loadPreflight() {
   // 先把按钮放开：上一次检查不合格留下的 disabled 不能锁死，服务临时不可用也不能锁死
   if (btn) btn.disabled = false;
   box.innerHTML = "<div style=\"font-size:11.5px;color:var(--ink-3)\">检查前置数据…</div>";
+  // 当前运行模式：只有「只做标注」不需要音色；full / 直接合成 都要过音色硬闸门
+  const modeEl = document.querySelector("#mModes .mode.on");
+  const uiMode = modeEl ? modeEl.dataset.mode : "full";
+  const pfMode = uiMode === "annotate" ? "annotate_only" : "full";
   let p = {};
   try {
-    const r = await fetch("/api/preflight?book=" + encodeURIComponent(book), {cache: "no-store"});
+    const r = await fetch("/api/preflight?book=" + encodeURIComponent(book) +
+                          "&mode=" + encodeURIComponent(pfMode), {cache: "no-store"});
     if (r.ok) p = ((await r.json()).preflight) || {};
     else throw new Error("HTTP " + r.status);
   } catch (e) {
@@ -3708,9 +3895,10 @@ async function loadPreflight() {
       escAttr(i.label) + "：" + escAttr(i.detail) + "</span></div>").join("") +
     "</div>" +
     (p.blocked
-      ? "<div class=\"note\" style=\"margin-top:9px;border-color:#f0cfcb;background:var(--err-bg);color:var(--err)\">先补齐打 ✕ 的项，否则任务跑不起来。</div>"
+      ? "<div class=\"note\" style=\"margin-top:9px;border-color:#f0cfcb;background:var(--err-bg);color:var(--err)\">" +
+        "先补齐打 ✕ 的项。若提示缺音色 / 未确认，请到『选角』页点『一键准备全书音色』生成，试听后逐个『确认音色』，全部确认后再开始任务。</div>"
       : ((p.warnings || []).length
-        ? "<div class=\"note\" style=\"margin-top:9px;border-color:#f2e0b8;background:#fdf7e8;color:#8a6100\">打 ! 的不影响开始，但音色缺失会让合成阶段失败——建议先去音色库补齐再跑。</div>"
+        ? "<div class=\"note\" style=\"margin-top:9px;border-color:#f2e0b8;background:#fdf7e8;color:#8a6100\">打 ! 的不影响开始，但音色缺失会让合成阶段失败——建议先去选角页补齐再跑。</div>"
         : ""));
   if (btn) btn.disabled = !!p.blocked;
 }
@@ -3744,6 +3932,8 @@ $('mModes').addEventListener('click', (e) => {
   if (!m) return;
   document.querySelectorAll('#mModes .mode').forEach(x => x.classList.remove('on'));
   m.classList.add('on');
+  // 切换运行模式会改变「是否需要音色」：纯标注不需要，full/直接合成必须过闸门，重新检查
+  loadPreflight();
 });
 $('mForce').addEventListener('click', () => $('mForce').classList.toggle('on'));
 

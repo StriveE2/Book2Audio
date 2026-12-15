@@ -42,6 +42,8 @@ try:
     import mcp_server as M
     import llm_config
     import deleter as D
+    import cast_gate as CG
+    import cast_analyze as CA
     from run_book import build_tasks
 except Exception as exc:  # pragma: no cover - 环境坏了要给出人能看懂的提示
     sys.stderr.write(
@@ -1010,6 +1012,151 @@ CAST_OUT = P.CAST_OUT
 
 _cast_build = {"proc": None, "started": None, "log": None, "roles": [], "takes": 0, "ok": None}
 
+# 角色大模型分析（读全书正文→判性别/年龄/身份/性格/音色）的进行态。
+# 分析是纯 LLM 调用、不吃 GPU，放在后台线程里跑，网页轮询进度。
+# 规则（cast_gate.roster_roles）只做初筛——圈定出场角色、剔 NER 噪声；
+# 真正的「音色贴人物」由这里的分析结果驱动，无 LLM Key 时才退回规则兜底。
+_cast_analyze = {"running": False, "book": "", "total": 0, "done": 0,
+                 "current": "", "started": None, "model": "", "ok": 0,
+                 "errors": {}, "finished": None}
+
+
+def cast_analyze_status():
+    return dict(_cast_analyze)
+
+
+def _llm_ready():
+    """有没有可用的大模型配置（给前端判断能不能点「分析」）。"""
+    try:
+        got = llm_config.get_api_key()
+        key = got[0] if isinstance(got, (tuple, list)) else got
+    except Exception:
+        key = ""
+    return bool(key and llm_config.get_base_url() and llm_config.get_model())
+
+
+def _invalidate_wav(book, role):
+    """设计被改写后，旧 wav 已不代表新设计：挪到 .stale/ 留档并删掉 selection 条目。
+
+    这样闸门会把它算作「待生成」，逼一次重新生成，避免用户把旧音频当成新设计确认掉。
+    """
+    name = safe_book_name(book)
+    try:
+        p = cast_wav_path(role, name)
+        if p and os.path.isfile(p):
+            stale_dir = os.path.join(CAST_OUT, name, ".stale")
+            os.makedirs(stale_dir, exist_ok=True)
+            dst = os.path.join(stale_dir, "%s_%s.wav"
+                               % (role, time.strftime("%Y%m%d_%H%M%S")))
+            try:
+                os.replace(p, dst)
+            except OSError:
+                import shutil
+                shutil.move(p, dst)
+            log("设计已重写，旧音色移到 .stale：%s" % role)
+        for sp in (os.path.join(CAST_OUT, name, "selection.json"),
+                   os.path.join(CAST_OUT, "selection.json")):
+            if os.path.isfile(sp):
+                sel = M.load_json(sp, {}) or {}
+                if isinstance(sel, dict) and role in sel:
+                    sel.pop(role, None)
+                    tmp = sp + ".tmp"
+                    with open(tmp, "w", encoding="utf-8") as fh:
+                        json.dump(sel, fh, ensure_ascii=False, indent=1)
+                    os.replace(tmp, sp)
+    except Exception as exc:      # noqa: BLE001
+        log("失效旧音色失败 %s：%r" % (role, exc))
+
+
+def apply_analysis_role(book, role):
+    """把某个角色的分析结论落成音色设计：写 cast.json 设计 + 写 plan 元信息。
+
+    分析重设了设计 → 旧 wav 就算有也已过时，故 voice_ok 置 False，逼一次重新生成+确认。
+    """
+    name = safe_book_name(book)
+    data = CA.load_analysis(name)
+    rec = (data.get("roles") or {}).get(role) or {}
+    res = rec.get("result")
+    des = CA.build_design(role, res, book=name)
+    if not des:
+        return False, "没有可用的分析结论"
+    ok, info = upsert_voice(role, {
+        "gender": des["gender"], "age": des["age"],
+        "instruct": des["instruct"], "sample": des["sample"],
+        "target_f0": des["target_f0"],
+    })
+    if not ok:
+        return False, info
+    plan = load_plan(name)
+    e = plan.get(role)
+    if not isinstance(e, dict):
+        e = {}
+    e.update({"gender": des["gender"], "age": des["age"],
+              "personality": des.get("personality") or "",
+              "identity": des.get("identity") or "",
+              "analysis_source": "llm",
+              "analysis_model": rec.get("model") or "",
+              "voice_ok": False})
+    plan[role] = e
+    save_plan(name, plan)
+    # 设计已换，旧音频作废：挪走并清 selection，让闸门判「待生成」
+    _invalidate_wav(name, role)
+    return True, des
+
+
+def _run_cast_analyze(book, roles, force):
+    name = safe_book_name(book)
+
+    def prog(evt):
+        _cast_analyze["done"] = evt.get("done", _cast_analyze.get("done", 0))
+        _cast_analyze["total"] = evt.get("total", _cast_analyze.get("total", 0))
+        _cast_analyze["current"] = evt.get("role", "")
+        role = evt.get("role")
+        if evt.get("error"):
+            _cast_analyze["errors"][role] = evt["error"]
+        if evt.get("phase") in ("done", "cached") and not evt.get("error"):
+            _cast_analyze["ok"] = _cast_analyze.get("ok", 0) + 1
+            try:
+                apply_analysis_role(name, role)
+            except Exception as exc:      # noqa: BLE001
+                log("分析结果落库失败 %s：%r" % (role, exc))
+
+    try:
+        ok, info = CA.analyze_book(name, roles=roles, force=force, on_progress=prog)
+        if not ok:
+            _cast_analyze["errors"]["_fatal"] = info
+    except Exception as exc:              # noqa: BLE001
+        _cast_analyze["errors"]["_fatal"] = repr(exc)
+    finally:
+        _cast_analyze["running"] = False
+        _cast_analyze["current"] = ""
+        _cast_analyze["finished"] = time.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def start_cast_analyze(book, roles=None, force=False):
+    """启动全书角色的大模型分析（后台线程）。返回 (ok, status|err)。"""
+    name = safe_book_name(book or "")
+    if not name or not os.path.exists(os.path.join(BOOKS_DIR, name, "chapters.json")):
+        return False, "找不到《%s》" % (name or book)
+    if _cast_analyze.get("running"):
+        return False, "已有分析任务在进行，等它结束"
+    if not _llm_ready():
+        return False, "未配置大模型（设置页的 base_url / model / Key），无法分析人物性格"
+    if roles is None:
+        roles = [r["name"] for r in roster_roles(name)]
+    _cast_analyze.update({"running": True, "book": name, "total": len(roles),
+                          "done": 0, "current": "", "ok": 0, "errors": {},
+                          "started": time.strftime("%Y-%m-%d %H:%M:%S"),
+                          "finished": None,
+                          "model": llm_config.get_model()})
+    th = threading.Thread(target=_run_cast_analyze, args=(name, roles, force),
+                          daemon=True)
+    th.start()
+    log("开始大模型分析《%s》%d 个角色 model=%s"
+        % (name, len(roles), _cast_analyze["model"]))
+    return True, dict(_cast_analyze)
+
+
 
 def plan_path(book):
     return os.path.join(BOOKS_DIR, safe_book_name(book), "cast_plan.json")
@@ -1164,6 +1311,145 @@ def script_role_counts(book):
     return counts
 
 
+def roster_roles(book):
+    """本书真正需要音色的角色（含旁白变体）——统一判定委托给 tools/cast_gate.py。
+
+    之所以委托：Web 的 preflight / cast_payload 与 MCP 的 tool_start_job 必须用
+    同一份「谁需要音色」的判定，否则两边会分裂。cast_gate 只依赖 paths+json。
+    """
+    return CG.roster_roles(safe_book_name(book))
+
+
+def _first_line_of(book, role):
+    return CG.first_line_of(book, role)
+
+
+def auto_design_role(book, role, plan_entry=None):
+    """给缺设计（data/cast.json 里没有）的角色自动补 instruct/target_f0/sample。
+
+    性别/年龄优先级：cast_plan 已有值 > 亲属称谓词表 > 名字用字 > adult/male 兜底。
+    绝不覆盖已有设计。返回 (ok, entry_or_err)。
+    """
+    role = (role or "").strip()
+    if not role:
+        return False, "角色名为空"
+    cfg = load_cast()
+    have = {v.get("role"): v for v in cfg.get("voices", []) if isinstance(v, dict)}
+    if role in have:
+        # 已经有设计：不动它（人工调过的描述可能更贴角色）
+        return True, have[role]
+
+    # 优先用大模型分析结论（读原文台词得出的性别/年龄/性格/音色）——规则只兜底
+    try:
+        rec = (CA.load_analysis(safe_book_name(book)).get("roles") or {}).get(role) or {}
+        des = CA.build_design(role, rec.get("result"), book=safe_book_name(book))
+        if des:
+            ok, info = upsert_voice(role, {
+                "gender": des["gender"], "age": des["age"],
+                "instruct": des["instruct"], "sample": des["sample"],
+                "target_f0": des["target_f0"],
+            })
+            return ok, info
+    except Exception as exc:      # noqa: BLE001
+        log("auto_design 用分析结果失败 %s：%r，回退规则" % (role, exc))
+
+    ident = CG.infer_identity(role, plan_entry or {},
+                              narrator=(role == CG.NARRATOR_VARIANT))
+    lo, hi = CG.f0_range(ident["gender"], ident["age_cat"])
+    instruct = CG.build_instruct(ident["gender"], ident["age_cat"],
+                                 ident.get("kind", ""), role)
+    if role == CG.NARRATOR_VARIANT or ident.get("kind") == "旁白":
+        sample = CG.narrator_text()
+    else:
+        sample = _first_line_of(book, role) or "这件事，我得先想想。"
+    ok, info = upsert_voice(role, {
+        "gender": ident["gender"],
+        "age": ident["age_num"],
+        "instruct": instruct,
+        "sample": sample,
+        "target_f0": [lo, hi],
+    })
+    return ok, info
+
+
+def prepare_book_cast(book, generate=True, takes=4):
+    """一键准备全书音色：补 plan 条目 + 补 cast.json 设计 (+ 触发 build 子进程)。
+
+    只负责「补设计 + 起 build」，**不等待合成完成**。返回 (ok, payload|err)。
+    """
+    name = safe_book_name(book)
+    if not os.path.exists(os.path.join(BOOKS_DIR, name, "chapters.json")):
+        return False, "找不到《%s》" % name
+    roster = roster_roles(name)
+    plan = load_plan(name)
+    changed = False
+
+    # ① 补 plan 条目 + 补设计
+    for r in roster:
+        role = r["name"]
+        entry = plan.get(role)
+        if not isinstance(entry, dict):
+            entry = {}
+            plan[role] = entry
+            changed = True
+        # 只补缺的性别/年龄/身份，人工填过的不动
+        need_ident = (not entry.get("gender")) or (entry.get("age") in (None, ""))
+        if need_ident:
+            ident = CG.infer_identity(role, entry,
+                                      narrator=(role == CG.NARRATOR_VARIANT))
+            if not entry.get("gender"):
+                entry["gender"] = ident["gender"]
+                if ident["gender_guess"]:
+                    entry["gender_guess"] = True
+            if entry.get("age") in (None, ""):
+                entry["age"] = ident["age_num"]
+            if not entry.get("kind") and ident.get("kind"):
+                entry["kind"] = ident["kind"]
+            changed = True
+        if "voice_ok" not in entry:
+            entry["voice_ok"] = False
+            changed = True
+    if changed:
+        save_plan(name, plan)
+
+    designed = 0
+    for r in roster:
+        role = r["name"]
+        cfg = load_cast()
+        if role not in {v.get("role") for v in cfg.get("voices", [])
+                        if isinstance(v, dict)}:
+            ok, _info = auto_design_role(name, role, plan.get(role) or {})
+            if ok:
+                designed += 1
+
+    # ② 重新算「有设计但缺 wav」的角色（按书隔离，用 cast_gate 的 roster 重算）
+    roster2 = CG.roster_roles(name)
+    need_generate = [r["name"] for r in roster2 if r.get("in_cast") and not r.get("has_wav")]
+
+    started = None
+    message = "已补设计 %d 个，待生成 %d 个" % (designed, len(need_generate))
+    if generate and need_generate:
+        ok, info = start_cast_build(need_generate, takes=takes, book=name)
+        if ok:
+            started = info
+            message = "已补设计 %d 个，开始生成 %d 个角色的音色" % (
+                designed, len(need_generate))
+        else:
+            message = "已补设计 %d 个；音色生成未启动：%s" % (designed, info)
+    elif not need_generate:
+        message = "已补设计 %d 个，音色已齐全，无需生成" % designed
+
+    return True, {
+        "ok": True,
+        "book": name,
+        "roster": len(roster),
+        "designed": designed,
+        "need_generate": len(need_generate),
+        "started": started,
+        "message": message,
+    }
+
+
 def cast_payload(book):
     name = safe_book_name(book)
     chars = M.load_json(os.path.join(BOOKS_DIR, name, "characters.json"), []) or []
@@ -1174,6 +1460,10 @@ def cast_payload(book):
     voices = {v.get("role"): v for v in cfg["voices"] if isinstance(v, dict)}
     wavs = cast_wav_info()
     spoken = script_role_counts(name)
+    # roster = 本书真正需要音色的角色（含旁白变体），与闸门判定同源
+    roster_list = CG.roster_roles(name)
+    roster_map = {r["name"]: r for r in roster_list}
+    roster_set = set(roster_map)
 
     rows = []
     for c in chars:
@@ -1237,7 +1527,66 @@ def cast_payload(book):
             "wav_size": w.get("size") or 0, "wav_mtime": w.get("mtime") or "",
             "f0": w.get("f0"), "f0_ok": w.get("ok"),
         })
+    # 旁白：合成一定用「旁白_b_清朗」变体，把它也作为一行露出来，方便用户试听确认。
+    known = {r["name"] for r in rows}
+    narr = roster_map.get(CG.NARRATOR_VARIANT)
+    if narr and CG.NARRATOR_VARIANT not in known:
+        rows.append({
+            "name": CG.NARRATOR_VARIANT, "mention": 0, "speech": 0, "chapters": 0,
+            "lines": spoken.get(CG.NARRATOR_ROLE, 0),
+            "gender": narr.get("gender") or "",
+            "age": narr.get("age") if narr.get("age") not in (None, "") else "",
+            "kind": "旁白", "note": "",
+            "confirmed": bool(narr.get("confirmed")),
+            "voice_ok": bool(narr.get("voice_ok")),
+            "in_cast": bool(narr.get("in_cast")),
+            "has_wav": bool(narr.get("has_wav")),
+            "wav_size": narr.get("wav_size") or 0, "wav_mtime": "",
+            "f0": narr.get("f0"), "f0_ok": narr.get("f0_ok"),
+            "gender_guess": False,
+        })
+
+    # 统一标记：roster（是否真正需要音色）/ noise（NER 噪声，默认折叠）/ 推测性别
+    for r in rows:
+        p = plan.get(r["name"]) if isinstance(plan, dict) else None
+        r["roster"] = r["name"] in roster_set
+        # 旁白变体名（旁白_b_清朗）不是 NER 噪声，别把它标成噪声折叠掉
+        r["noise"] = (r["name"] != CG.NARRATOR_VARIANT
+                      and not CG.is_plausible_role(r["name"]))
+        r["gender_guess"] = bool(p.get("gender_guess")) if isinstance(p, dict) else \
+            bool(r.get("gender_guess"))
+        # roster 行以 cast_gate（按书隔离）为准，保证与闸门、stats 完全一致
+        if r["name"] in roster_map:
+            rr = roster_map[r["name"]]
+            r["has_wav"] = bool(rr.get("has_wav"))
+            r["wav_size"] = rr.get("wav_size") or 0
+            r["f0"] = rr.get("f0")
+            r["f0_ok"] = rr.get("f0_ok")
+            r["in_cast"] = bool(rr.get("in_cast"))
+            r["voice_ok"] = bool(rr.get("voice_ok"))
+
+    # 大模型分析结论（性格/身份/来源），用于表格与详情展示
+    an = CA.load_analysis(name)
+    an_roles = an.get("roles") or {}
+    for r in rows:
+        rec = an_roles.get(r["name"]) or {}
+        res = rec.get("result") or {}
+        p = plan.get(r["name"]) if isinstance(plan, dict) else None
+        r["personality"] = (res.get("personality") if isinstance(res, dict) else "") or \
+            (p.get("personality") if isinstance(p, dict) else "") or ""
+        r["identity"] = (res.get("identity") if isinstance(res, dict) else "") or \
+            (p.get("identity") if isinstance(p, dict) else "") or ""
+        r["analyzed"] = bool(isinstance(res, dict) and res)
+        r["analysis_source"] = "llm" if r["analyzed"] else ("rule" if r["in_cast"] else "")
+        r["analysis_model"] = rec.get("model") or \
+            (p.get("analysis_model") if isinstance(p, dict) else "") or ""
+
     rows.sort(key=lambda r: (-r["lines"], -max(r["speech"], 0), -r["mention"]))
+    # 旁白固定音色、不参与大模型分析，分母要排除它，否则「已分析」永远差一个
+    analyze_roles = [r for r in roster_list
+                     if r["name"] not in (CG.NARRATOR_ROLE, CG.NARRATOR_VARIANT)]
+    analyzed_n = sum(1 for r in analyze_roles
+                     if (an_roles.get(r["name"]) or {}).get("result"))
     return {
         "book": name,
         "characters": rows,
@@ -1247,7 +1596,18 @@ def cast_payload(book):
             "spoke": sum(1 for r in rows if r["lines"] > 0),
             "with_voice": sum(1 for r in rows if r["has_wav"]),
             "missing": sum(1 for r in rows if r["lines"] > 0 and not r["has_wav"]),
+            # 选角页顶部三项：出场 N / 已确认 M / 待生成 W
+            "roster": len(roster_list),
+            "confirmed": sum(1 for r in roster_list if r.get("voice_ok")),
+            "pending_gen": sum(1 for r in roster_list if not r.get("has_wav")),
+            # 大模型分析：已分析 / 共需分析，以及是否具备分析能力
+            "analyzed": analyzed_n,
+            "llm_ready": _llm_ready(),
         },
+        "analysis": {"model": an.get("model") or "",
+                     "analyzed": analyzed_n, "total": len(analyze_roles),
+                     "running": bool(_cast_analyze.get("running")
+                                     and _cast_analyze.get("book") == name)},
         "cast_dir": os.path.relpath(CAST_OUT, ROOT),
     }
 
@@ -1638,16 +1998,19 @@ def reset_preview():
     }
 
 
-def preflight(book):
+def preflight(book, mode="full"):
     """开始任务前的检查清单。
 
     任务会连着跑标注→合成，缺一样就白跑一遍：
     - 没有分章数据：任务没法开始
     - 没有人物解析：标注只能靠猜，整章台词可能标错
-    - 没有音色：标注能跑，合成必然失败（角色未在 cast.json 里定义）
-    前两条卡住，后两条只警告——让用户自己决定要不要先补。
+    - 没有音色：合成必然失败（角色未在 cast.json 里定义 / 没有 wav / 未确认）
+
+    音色是**硬闸门**（block=True）：只有当 mode=="annotate_only"（纯标注，不合成）
+    时才降级为警告——否则用户没法先把全书标完再统一准备音色。
     """
     name = safe_book_name(book or "")
+    mode = (mode or "full").strip()
     items = []
 
     chapters = M.load_json(os.path.join(BOOKS_DIR, name, "chapters.json"), []) or []
@@ -1661,14 +2024,31 @@ def preflight(book):
                   "detail": ("%d 个角色" % len(roles)) if roles else "还没解析人物，标注质量会差",
                   "block": True})
 
-    cast = M.load_json(CAST_FILE, {}) or {}
-    specs = {v.get("role") for v in (cast.get("voices") or []) if isinstance(v, dict)}
-    missing = [r for r in roles if r not in specs]
-    items.append({"key": "voices", "label": "角色音色", "ok": not missing,
-                  "detail": "全部已设计" if not missing else
-                            ("缺 %d 个：%s" % (len(missing), "、".join(missing[:5])))
-                            if roles else "没有人物，无法判断",
-                  "block": False})
+    # 音色闸门：以 roster（本书真正需要音色的角色 + 旁白）为准
+    try:
+        gs = CG.gate_status(name)
+        g_ok = gs["ok"]
+        parts = []
+        if gs["missing_design"]:
+            parts.append("缺设计 %d 个：%s" % (
+                len(gs["missing_design"]), "、".join(gs["missing_design"][:6])))
+        if gs["missing_wav"]:
+            parts.append("缺音色 %d 个：%s" % (
+                len(gs["missing_wav"]), "、".join(gs["missing_wav"][:6])))
+        if gs["unconfirmed"]:
+            parts.append("未确认 %d 个：%s" % (
+                len(gs["unconfirmed"]), "、".join(gs["unconfirmed"][:6])))
+        if g_ok:
+            detail = "全部已设计并确认（共 %d 个角色，含旁白）" % len(gs["roster"])
+        elif not gs["roster"]:
+            detail = "没有需要音色的角色"
+        else:
+            detail = "；".join(parts) + "。去『选角』页点『一键准备全书音色』并逐个确认"
+    except Exception as exc:  # 判定失败不能把整个 preflight 拖垮
+        g_ok = False
+        detail = "音色判定出错：%r" % (exc,)
+    items.append({"key": "voices", "label": "角色音色", "ok": g_ok,
+                  "detail": detail, "block": mode != "annotate_only"})
 
     sdir = os.path.join(P.SCRIPTS_DIR, name)
     done = len([f for f in os.listdir(sdir) if f.endswith(".txt")]) if os.path.isdir(sdir) else 0
@@ -1676,7 +2056,7 @@ def preflight(book):
                   "detail": ("%d 章已标注" % done) if done else "还没标注，任务会先标注",
                   "block": False})
 
-    return {"book": name, "items": items,
+    return {"book": name, "mode": mode, "items": items,
             "blocked": any(i["block"] and not i["ok"] for i in items),
             "warnings": [i for i in items if not i["ok"] and not i["block"]]}
 
@@ -2062,6 +2442,21 @@ class Handler(BaseHTTPRequestHandler):
         log("导入 %s（%d KB），书名=%s" % (filename, len(payload) // 1024,
                                      book_name or "(取自文件名)"))
         ok, msg, info = import_book(filename, payload, book_name)
+        # 导入成功后立刻把「大模型分析人物」排进后台：规则只做初筛圈角色，
+        # 音色/分角要靠 LLM 读原文来定（这是长期能力，不是一次性脚本）。
+        if ok and info:
+            try:
+                if _llm_ready():
+                    started, st = start_cast_analyze(info["book"])
+                    if started:
+                        msg = "%s，已在后台用大模型分析人物（去选角页看进度）" % msg
+                    else:
+                        msg = "%s；自动分析未启动：%s" % (msg, st)
+                else:
+                    msg = ("%s；未配置大模型，先用规则初筛，"
+                           "配好 Key 后可在选角页点「大模型分析人物」" % msg)
+            except Exception as exc:      # noqa: BLE001
+                log("导入后自动分析失败：%r" % (exc,))
         self._json({"ok": True, "message": msg, "info": info} if ok
                    else {"ok": False, "error": msg})
 
@@ -2169,7 +2564,9 @@ class Handler(BaseHTTPRequestHandler):
                 q = urlparse(self.path).query
                 params = dict(p.split("=", 1) for p in q.split("&") if "=" in p)
                 self._json({"ok": True,
-                            "preflight": preflight(unquote(params.get("book", "")))})
+                            "preflight": preflight(unquote(params.get("book", "")),
+                                                   unquote(params.get("mode", "full"))
+                                                   or "full")})
                 return
             if path.startswith("/api/trash"):
                 # 顺手清掉超过保留期的条目，回收站不能无限涨
@@ -2202,6 +2599,20 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if path.startswith("/api/cast/avail"):
                 self._json({"ok": True, "voices": available_voices()})
+                return
+            if path.startswith("/api/cast/analyze"):
+                q = urlparse(self.path).query
+                params = dict(p.split("=", 1) for p in q.split("&") if "=" in p)
+                book = unquote(params.get("book", "")).strip()
+                summary = {}
+                if book:
+                    an = CA.load_analysis(book)
+                    roles = an.get("roles") or {}
+                    summary = {"analyzed": sum(1 for v in roles.values()
+                                               if isinstance(v, dict) and v.get("result")),
+                               "total": len(roles), "model": an.get("model") or ""}
+                self._json({"ok": True, "status": cast_analyze_status(),
+                            "summary": summary, "llm_ready": _llm_ready()})
                 return
             if path.startswith("/api/cast"):
                 q = urlparse(self.path).query
@@ -2296,6 +2707,21 @@ class Handler(BaseHTTPRequestHandler):
                 log("测试 LLM 连接 %s model=%s" % (base_url, model))
                 self._json(test_llm(base_url, api_key, model))
                 return
+            if path == "/api/cast/analyze":
+                book = str(body.get("book") or "").strip()
+                if not book:
+                    self._json({"ok": False, "error": "缺少 book"}, 400)
+                    return
+                roles = body.get("roles")
+                if isinstance(roles, str):
+                    roles = [r.strip() for r in roles.split(",") if r.strip()]
+                if not isinstance(roles, list) or not roles:
+                    roles = None
+                force = bool(body.get("force"))
+                ok, info = start_cast_analyze(book, roles=roles, force=force)
+                self._json({"ok": True, "status": info} if ok
+                           else {"ok": False, "error": info})
+                return
             if path == "/api/cast/character":
                 book = str(body.get("book") or "").strip()
                 role = str(body.get("name") or "").strip()
@@ -2321,6 +2747,23 @@ class Handler(BaseHTTPRequestHandler):
                 ok, info = upsert_voice(role, body)
                 self._json({"ok": True, "voice": info} if ok
                            else {"ok": False, "error": info}, 200 if ok else 400)
+                return
+            if path == "/api/cast/prepare":
+                book = str(body.get("book") or "").strip()
+                if not book:
+                    self._json({"ok": False, "error": "缺少 book"}, 400)
+                    return
+                generate = body.get("generate")
+                generate = True if generate is None else bool(generate)
+                takes = body.get("takes") or 4
+                try:
+                    ok, info = prepare_book_cast(book, generate=generate, takes=takes)
+                except Exception as exc:
+                    log("prepare 出错：%r" % (exc,))
+                    self._json({"ok": False, "error": "准备音色失败：%r" % (exc,)}, 400)
+                    return
+                self._json(info if ok else {"ok": False, "error": info},
+                           200 if ok else 400)
                 return
             if path == "/api/cast/build":
                 roles = body.get("roles")
@@ -2404,6 +2847,8 @@ class Handler(BaseHTTPRequestHandler):
             "force": bool(body.get("force")),
             "annotate_only": bool(body.get("annotate_only")),
             "skip_annotate": bool(body.get("skip_annotate")),
+            # 音色闸门逃生口：默认严格拦截，显式传 allow_fallback 才放行（借用旁白音色）
+            "allow_fallback": bool(body.get("allow_fallback")),
         }
         if body.get("tempo") not in (None, ""):
             args["tempo"] = body.get("tempo")

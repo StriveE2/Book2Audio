@@ -325,8 +325,11 @@ def group_post(books):
     # 会把原因带回来」，又不会真的标注/合成。以前这种情况只回一句「立刻退出」，
     # 日志还是 0 字节，用户完全没法自查。
     try:
+        # allow_fallback=True 绕过音色硬闸门，专测「启动失败会把日志与原因带回来」。
+        # （否则新闸门会先拦截，返回的是音色缺失提示，测不到 run_book 的报错链路。）
         st, _, d = http("/api/jobs", "POST",
-                        {"book": bk, "chapters": "99999", "skip_annotate": True},
+                        {"book": bk, "chapters": "99999", "skip_annotate": True,
+                         "allow_fallback": True},
                         timeout=90)
         err = str(d.get("error") or "")
         rec("POST /api/jobs 启动失败 → 带日志与原因",
@@ -802,6 +805,221 @@ def group_stop_state():
                 pass
 
 
+def group_cast_gate():
+    """选角闸门与「一键准备全书音色」回归（[9]）。
+
+    只读真实书；所有写盘都在夹具书上做，并用 cast.json/cast_plan.json 快照还原。
+    绝不真跑 TTS、绝不改真实书。
+    """
+    print("\n[9] 选角闸门与全书音色")
+    import cast_gate as CG  # 轻模块：只依赖 paths+json，不会拉起 torch
+    bk = FIXTURE_BOOK
+
+    # ---- ① 噪声过滤（合成样本 + 真实书只读抽样）----
+    bad = ["如果", "一会儿", "突然", "跟林深", "跟苏晚", "或者",
+           "林深想", "林深知", "这句话", "林深问"]
+    good = ["林深", "苏晚", "周大海", "高振国", "舅妈", "干爸", "大舅", "小陈",
+            "高雪", "周正声", "小姨", "外公", "陈川", "冯志远", "马强", "赵峰",
+            "祝兰", "纪婉清", "老爷子", "小虎", "马安琳", "王平", "邓志远",
+            "王阿姨", "于清河"]
+    bad_pass = [n for n in bad if CG.is_plausible_role(n)]
+    good_fail = [n for n in good if not CG.is_plausible_role(n)]
+    rec("roster 噪声过滤：虚词/短语被剔除", not bad_pass,
+        "漏过: %s" % ("、".join(bad_pass) or "无"), "闸门")
+    rec("roster 噪声过滤：真实人名保留", not good_fail,
+        "误杀: %s" % ("、".join(good_fail) or "无"), "闸门")
+
+    real_books = [d for d in os.listdir(P.BOOKS_DIR)
+                  if d != bk and not d.startswith(".") and not d.startswith("_")
+                  and os.path.isdir(os.path.join(P.BOOKS_DIR, d))
+                  and os.path.exists(os.path.join(P.BOOKS_DIR, d, "characters.json"))]
+    if real_books:
+        rb = real_books[0]
+        rnames = {r["name"] for r in CG.roster_roles(rb)}
+        leaked = sorted(set(bad) & rnames)
+        rec("真实书 roster 剔除噪声（只读）", not leaked,
+            "《%s》%d 角色，噪声泄漏: %s" % (rb[:12], len(rnames), "、".join(leaked) or "无"),
+            "闸门")
+        rec("  真实书 roster 保留核心人名", "林深" in rnames,
+            "林深 in roster = %s" % ("林深" in rnames), "闸门")
+    else:
+        rec("真实书 roster 剔除噪声（只读）", True, "无真实书，跳过", "闸门")
+
+    # ---- ② preflight 两种模式：full 硬拦截，annotate_only 不阻断 ----
+    st, _, d = http("/api/preflight?book=%s&mode=full" % urllib.parse.quote(bk))
+    pref = d.get("preflight") or {}
+    vfull = next((i for i in pref.get("items") or [] if i.get("key") == "voices"), {})
+    rec("preflight(full) 音色项硬拦截", vfull.get("ok") is False and vfull.get("block") is True,
+        "ok=%s block=%s" % (vfull.get("ok"), vfull.get("block")), "闸门")
+    rec("preflight(full) 整体 blocked", pref.get("blocked") is True,
+        "blocked=%s" % pref.get("blocked"), "闸门")
+    st, _, d = http("/api/preflight?book=%s&mode=annotate_only" % urllib.parse.quote(bk))
+    pref2 = d.get("preflight") or {}
+    vanno = next((i for i in pref2.get("items") or [] if i.get("key") == "voices"), {})
+    rec("preflight(annotate_only) 音色项不阻断", vanno.get("block") is False,
+        "block=%s" % vanno.get("block"), "闸门")
+
+    # ---- ③ tool_start_job 硬闸门（只断言返回值，不真起任务）----
+    try:
+        import mcp_server as MS
+        gate_txt = MS.tool_start_job({"book": bk, "skip_annotate": True})
+    except Exception as exc:  # 导入/调用异常也要在这里暴露
+        gate_txt = "EXC: %r" % (exc,)
+    rec("tool_start_job 音色不全拒绝启动",
+        ("选角" in gate_txt) and ("job_id" not in gate_txt),
+        (gate_txt.splitlines()[0][:70] if gate_txt else "空"), "闸门")
+
+    # ---- ④ auto_design + prepare（在夹具书上，写盘后还原）----
+    cfg_path = P.CAST_FILE
+    plan_file = os.path.join(P.BOOKS_DIR, bk, "cast_plan.json")
+    cfg_snap = io.open(cfg_path, encoding="utf-8").read()
+    plan_had = os.path.exists(plan_file)
+    plan_snap = io.open(plan_file, encoding="utf-8").read() if plan_had else None
+
+    def _restore():
+        io.open(cfg_path, "w", encoding="utf-8").write(cfg_snap)
+        if plan_had:
+            io.open(plan_file, "w", encoding="utf-8").write(plan_snap)
+        elif os.path.exists(plan_file):
+            try:
+                os.remove(plan_file)
+            except OSError:
+                pass
+
+    try:
+        # ③-1 prepare（generate=False）：只补设计不生成，验证计数
+        st, _, d = http("/api/cast/prepare", "POST",
+                        {"book": bk, "generate": False, "takes": 2})
+        rec("POST /api/cast/prepare 跑通", d.get("ok") is True,
+            "roster=%s designed=%s need_gen=%s" % (
+                d.get("roster"), d.get("designed"), d.get("need_generate")), "闸门")
+        rec("  prepare 计数合理（未真跑 TTS）",
+            d.get("designed", 0) >= 1 and d.get("need_generate", 0) >= 1
+            and d.get("started") is None,
+            "designed=%s need_gen=%s started=%s" % (
+                d.get("designed"), d.get("need_generate"), d.get("started")), "闸门")
+        # 旁白被自动补出合法设计
+        st, _, cd = http("/api/cast?book=%s" % urllib.parse.quote(bk), timeout=40)
+        nv = next((x for x in (cd.get("voices") or [])
+                   if x.get("role") == "旁白_b_清朗"), None)
+        f0 = (nv or {}).get("target_f0") or []
+        valid = (bool(nv) and len(f0) == 2 and 60 <= f0[0] < f0[1] <= 400
+                 and bool(str(nv.get("instruct") or "").strip())
+                 and bool(str(nv.get("sample") or "").strip()))
+        rec("auto_design 补出合法 instruct/f0/sample", valid,
+            (("f0=%s sample_len=%s" % (f0, len(str((nv or {}).get('sample') or ''))))
+             if nv else "旁白未补出设计"), "闸门")
+
+        # 回到基线，测「不覆盖 cast_plan 已有性别年龄」
+        _restore()
+        http("/api/cast/character", "POST",
+             {"book": bk, "name": "旁白_b_清朗", "gender": "male", "age": "60",
+              "kind": "旁白"})
+        http("/api/cast/prepare", "POST", {"book": bk, "generate": False, "takes": 2})
+        st, _, cd2 = http("/api/cast?book=%s" % urllib.parse.quote(bk), timeout=40)
+        nv2 = next((x for x in (cd2.get("voices") or [])
+                    if x.get("role") == "旁白_b_清朗"), None)
+        f02 = (nv2 or {}).get("target_f0") or []
+        rec("auto_design 尊重 plan 已有性别/年龄",
+            bool(nv2) and nv2.get("gender") == "male"
+            and f02 == [85, 115] and str(nv2.get("age")) == "60",
+            "gender=%s age=%s f0=%s（60岁男声应为 85-115）" % (
+                (nv2 or {}).get("gender"), (nv2 or {}).get("age"), f02), "闸门")
+    finally:
+        _restore()
+
+    # ---- ⑤ cast_payload 的 roster/noise 标记与 stats ----
+    st, _, cd = http("/api/cast?book=%s" % urllib.parse.quote(bk), timeout=40)
+    stats = cd.get("stats") or {}
+    rec("cast_payload stats 含 roster/confirmed/pending_gen",
+        all(k in stats for k in ("roster", "confirmed", "pending_gen")),
+        "roster=%s confirmed=%s pending_gen=%s" % (
+            stats.get("roster"), stats.get("confirmed"), stats.get("pending_gen")), "闸门")
+    row = next((r for r in (cd.get("characters") or []) if r.get("name") == "自检甲"), {})
+    rec("cast_payload 行带 roster/noise 标记",
+        ("roster" in row) and ("noise" in row) and row.get("roster") is True,
+        "自检甲 roster=%s noise=%s" % (row.get("roster"), row.get("noise")), "闸门")
+
+    # ---- ⑥ 前端主按钮存在且已绑定动作 ----
+    html = io.open(os.path.join(ROOT, "web", "index.html"), encoding="utf-8").read()
+    rec("选角页有『一键准备全书音色』按钮",
+        'data-act="cast-prepare"' in html and "act === 'cast-prepare'" in html,
+        "", "闸门")
+
+
+def group_cast_analyze():
+    """大模型人物分析（[10]）：纯函数断言 + 接口/前端存在性。
+
+    绝不真调 LLM（花钱且慢）：只测 build_design / _own_lines / parse_json_obj
+    这些纯函数，以及 GET /api/cast/analyze 的返回结构和前端入口是否接好。
+    """
+    print("\n[10] 大模型人物分析")
+    import cast_analyze as CA
+
+    # ---- ① build_design：性别/年龄 → 基频与描述 ----
+    d16 = CA.build_design("苏晚", {"gender": "female", "age": 16,
+                                    "identity": "林深的初中同学", "personality": "活泼开朗",
+                                    "voice": "清亮", "style": "语速偏快",
+                                    "is_character": True})
+    f0 = (d16 or {}).get("target_f0") or [0, 0]
+    rec("分析→设计：16岁少女基频落少女档", bool(d16) and 184 <= f0[0] and f0[1] <= 231,
+        "f0=%s（应在 190-225±6）" % f0, "分析")
+    rec("分析→设计：描述不重复性别词",
+        bool(d16) and ("16岁少女" in d16["instruct"]) and ("少女女性" not in d16["instruct"]),
+        (d16 or {}).get("instruct", "")[:40], "分析")
+
+    d18 = CA.build_design("林深", {"gender": "male", "age": 18, "identity": "高三学生",
+                                    "personality": "内向", "is_character": True})
+    f18 = (d18 or {}).get("target_f0") or [0, 0]
+    rec("分析→设计：18岁学生不被配成中年声", bool(d18) and 134 <= f18[0] and f18[1] <= 181,
+        "f0=%s（应在 140-175±6，不是 100-140）" % f18, "分析")
+
+    d60 = CA.build_design("老爷子", {"gender": "male", "age": 60, "identity": "林深的爷爷",
+                                      "personality": "慈祥", "is_character": True})
+    f60 = (d60 or {}).get("target_f0") or [0, 0]
+    rec("分析→设计：60岁男性落老年档", bool(d60) and 82 <= f60[0] and f60[1] <= 121,
+        "f0=%s（应在 88-115±6）" % f60, "分析")
+
+    rec("分析→设计：非人物返回 None",
+        CA.build_design("如果", {"is_character": False}) is None, "", "分析")
+    rec("分析→设计：缺性别返回 None",
+        CA.build_design("某人", {"age": 30, "is_character": True}) is None, "", "分析")
+
+    # ---- ② _own_lines：只抽本人台词，剔除旁人称呼 ----
+    text = ("林深妈说：“林深，你给我回来吃饭，别在外面瞎跑了。”\n"
+            "林深说：“我马上就到学校了，你别担心我这边的事情。”\n"
+            "“这件事我真的不想再提起来了。”林深低声说道。")
+    own = CA._own_lines(text, "林深")
+    rec("台词归属：抽到本人第一人称台词",
+        any("我马上就到学校" in x for x in own),
+        "own=%s" % (own[:2],), "分析")
+    rec("台词归属：剔除旁人称呼（林深，你…）",
+        not any("你给我回来吃饭" in x for x in own),
+        "own=%s" % (own[:2],), "分析")
+
+    # ---- ③ parse_json_obj：容忍 markdown 包裹 ----
+    pj = CA.parse_json_obj('```json\n{"gender":"male","age":18}\n```')
+    rec("解析模型输出：容忍 ```json 包裹",
+        isinstance(pj, dict) and pj.get("age") == 18, "pj=%r" % (pj,), "分析")
+
+    # ---- ④ GET /api/cast/analyze 结构 ----
+    st, _, d = http("/api/cast/analyze?book=%s" % urllib.parse.quote(FIXTURE_BOOK), timeout=30)
+    rec("GET /api/cast/analyze 返回 ok/status/summary/llm_ready",
+        d.get("ok") is True and isinstance(d.get("status"), dict)
+        and isinstance(d.get("summary"), dict) and ("llm_ready" in d),
+        "keys=%s" % sorted(d.keys()), "分析")
+
+    # ---- ⑤ 前端入口接好 ----
+    html = io.open(os.path.join(ROOT, "web", "index.html"), encoding="utf-8").read()
+    rec("选角页有『大模型分析人物』入口",
+        'data-act="cast-analyze"' in html and "act === 'cast-analyze'" in html
+        and "'/api/cast/analyze'" in html,
+        "", "分析")
+    rec("选角页展示分析结论（性格/身份/来源）",
+        "分析结论" in html and "c.personality" in html and "c.identity" in html,
+        "", "分析")
+
+
 def group_reset():
     """清除所有数据。
 
@@ -894,6 +1112,8 @@ def main():
         group_delete()
         group_frontend_runtime()
         group_stop_state()
+        group_cast_gate()
+        group_cast_analyze()
         group_reset()
     finally:
         remove_fixture()

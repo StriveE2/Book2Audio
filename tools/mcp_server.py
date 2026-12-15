@@ -31,6 +31,7 @@ sys.path.insert(0, HERE)
 import paths as P
 
 import llm_config  # noqa: E402  与 annotate_llm / Web 共用同一套配置解析
+import cast_gate    # noqa: E402  与 Web 共用的选角闸门判定（只依赖 paths+json）
 
 def _resolve_python():
     """跑批必须用项目自己的解释器。
@@ -526,6 +527,35 @@ def tool_start_job(args):
                     "若剧本已存在，可传 skip_annotate=true 直接合成。")
         log(f"使用 API Key（来源 {key_source}，{llm_config.mask(api_key)}）")
 
+    # ---- 音色硬闸门：只在「本次会做合成」时执行（纯标注 annotate_only 放行）----
+    # 判定与 Web 的 preflight 同源（tools/cast_gate.py），避免 Web 说齐、Agent 说缺。
+    if not skip_synth:
+        try:
+            gs = cast_gate.gate_status(book)
+        except Exception as exc:  # 判定本身出错不能把任务拦死，但要留痕
+            log(f"音色闸门判定出错，放行：{exc!r}")
+            gs = {"ok": True}
+        if not gs.get("ok"):
+            if args.get("allow_fallback"):
+                log("音色未齐全，但传入 allow_fallback=true，放行（缺音色角色将借用旁白音色）")
+            else:
+                lines = ["错误：《%s》的音色还没准备齐全，无法开始合成：" % book]
+                if gs.get("missing_design"):
+                    lines.append("  · 缺设计（data/cast.json 里没有 instruct/sample）："
+                                 + "、".join(gs["missing_design"]))
+                if gs.get("missing_wav"):
+                    lines.append("  · 缺音色（还没生成 wav）："
+                                 + "、".join(gs["missing_wav"]))
+                if gs.get("unconfirmed"):
+                    lines.append("  · 未确认音色（选角页试听后未点『确认音色』）："
+                                 + "、".join(gs["unconfirmed"]))
+                lines.append("")
+                lines.append("请到 Web 控制台『选角』页：点『一键准备全书音色』生成，"
+                             "试听后逐个『确认音色』，全部确认后再开始任务。")
+                lines.append("（确需临时绕过可传 allow_fallback=true，但缺音色角色会借用旁白音色，"
+                             "可能串性别。）")
+                return "\n".join(lines)
+
     job_id = f"{book}_{time.strftime('%Y%m%d_%H%M%S')}"
     cmd = [PY, RUN_BOOK, "--chapters", cj, "--book", book, "--job-id", job_id]
     if lo is not None:
@@ -540,6 +570,8 @@ def tool_start_job(args):
         cmd.append("--skip-synth")
     if skip_annotate:
         cmd.append("--skip-annotate")
+    if args.get("allow_fallback"):
+        cmd.append("--allow-fallback")
 
     os.makedirs(LOGS_DIR, exist_ok=True)
     log_path = os.path.join(LOGS_DIR, f"{job_id}.log")
@@ -793,6 +825,9 @@ TOOLS = [
                                   "description": "只做剧本标注，不合成音频（省 GPU 时间）"},
                 "skip_annotate": {"type": "boolean",
                                   "description": "跳过标注直接用已有剧本合成"},
+                "allow_fallback": {"type": "boolean",
+                                   "description": "危险：音色未齐全时仍强行合成，缺音色角色会借用旁白音色"
+                                                  "（可能串性别）。默认 false，严格拦截。"},
             },
             "required": ["book"],
             "additionalProperties": False,
