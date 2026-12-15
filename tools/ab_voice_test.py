@@ -14,9 +14,10 @@ import wave
 
 import numpy as np
 
-SRC = r"D:\path\to\Book2Audio\indextts25-desktop-t8\assets\IndexTTS2.mp4"
-REF_DIR = r"D:\path\to\Book2Audio\samples\ab"
-OUT_DIR = r"D:\path\to\Book2Audio\outputs\ab"
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SRC = os.path.join(ROOT, "indextts25-desktop-t8", "assets", "IndexTTS2.mp4")
+REF_DIR = os.path.join(ROOT, "samples", "ab")
+OUT_DIR = os.path.join(ROOT, "outputs", "ab")
 API = "http://127.0.0.1:7860/api/v1/speech"
 KEY = "local-dev-key-t8star-indextts-2-5"
 SR = 24000
@@ -107,10 +108,10 @@ def main():
     os.makedirs(REF_DIR, exist_ok=True)
     os.makedirs(OUT_DIR, exist_ok=True)
 
-    sys.path.insert(0, r"D:\path\to\Book2Audio\indextts25-desktop-t8")
+    sys.path.insert(0, os.path.join(ROOT, "indextts25-desktop-t8"))
     from desktop_voice_library import VoiceLibrary
 
-    lib = VoiceLibrary(r"D:\path\to\Book2Audio\data")
+    lib = VoiceLibrary(os.path.join(ROOT, "data"))
 
     print("=== 提取候选参考音频 ===")
     for name, start, length, note in CANDIDATES:

@@ -13,7 +13,8 @@ import wave
 import numpy as np
 
 SRC = "assets/IndexTTS2.mp4"
-OUT = r"D:\path\to\Book2Audio\samples\roles"
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+OUT = os.path.join(ROOT, "samples", "roles")
 SR = 24000
 
 

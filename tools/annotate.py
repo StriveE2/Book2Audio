@@ -268,7 +268,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--chapters", required=True, help="parse_novel.py 产出的 chapters.json")
     ap.add_argument("--seq", type=int, required=True, help="章节序号，从 1 开始")
-    ap.add_argument("--cast", default=r"D:\path\to\Book2Audio\data\cast.json")
+    ap.add_argument("--cast", default=os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "cast.json"))
     ap.add_argument("--out", required=True, help="输出剧本路径")
     ap.add_argument("--default-role", default="旁白")
     args = ap.parse_args()

@@ -19,6 +19,14 @@ data/llm.local.json
 *.pem
 
 # ---------------------------------------------------------------------------
+# 1.5 本机私有资产：真实书籍的角色音色配方与音色库索引
+#     这些内容由使用者在本地累积，不进公开仓库；
+#     仓库只提供脱敏模板 data/cast.example.json / data/voices/library.example.json。
+# ---------------------------------------------------------------------------
+data/cast.json
+data/voices/library.json
+
+# ---------------------------------------------------------------------------
 # 2. 原著正文与派生内容 —— 版权风险
 #
 # data/books/<书名>/ 是 parse_novel 的产物，chapters.json 里存的是**完整正文**，
@@ -80,8 +88,8 @@ desktop.ini
 
 # ===========================================================================
 # 保留并提交的东西（说明用途，避免误删）：
-#   data/cast.json                    角色音色配方，项目核心资产
+#   data/cast.example.json            音色配方模板（真实 cast.json 为本地私有）
+#   data/voices/library.example.json  音色库索引模板
 #   data/pronunciation_dictionary.yaml 多音字词典
-#   data/voices/library.json          音色库索引
 #   tools/*.py  web/  docs/  *.bat  *.cmd
 # ===========================================================================

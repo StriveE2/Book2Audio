@@ -13,8 +13,10 @@ import re
 import zipfile
 from collections import defaultdict
 
-EPUB = r"D:\books\归途灯火.epub"
-OUT_DIR = r"D:\path\to\Book2Audio\data\corpus"
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+EPUB = os.environ.get("B2A_EPUB", os.path.join(ROOT, "data", "books", "归途灯火", "source.epub"))
+OUT_DIR = os.path.join(ROOT, "data", "corpus")
 
 # 中文小说里"说的话"的典型标记，捕获说话人
 SPEECH_TAGS = re.compile(

@@ -205,9 +205,10 @@ Web「选角」页把这一步做成了界面：左侧按**剧本里真实台词
 Book2Audio/
 ├── data/
 │   ├── books/<书名>/        解析后的章节与人物、cast_plan.json 人工确认结果（不提交）
-│   ├── cast.json            角色音色配方（提交）
+│   ├── cast.json            角色音色配方（本机私有，不提交）
+│   ├── cast.example.json    音色配方模板（提交）；首次使用复制为 cast.json，或在页面里设计音色
 │   ├── llm.json             标注服务配置；Key 为 DPAPI 密文（不提交）
-│   └── voices/              音色库索引；audio 样本不提交
+│   └── voices/              音色库索引（library.json 本机私有，不提交；附 library.example.json 模板）
 ├── docs/                    流水线与接口设计说明
 ├── envs/qwen3tts/           Python 环境（不提交）
 ├── models/Qwen3-TTS/        模型权重（不提交）
@@ -225,6 +226,10 @@ Book2Audio/
 ├── 启动Web控制台.bat        起服务并打开浏览器
 └── 修复环境.bat             目录改名后修复 venv 路径
 ```
+
+> 角色音色配方 `data/cast.json` 与音色库索引 `data/voices/library.json` 属于**本机私有数据**，不随仓库分发。
+> 首次使用请把 `data/cast.example.json` 复制为 `data/cast.json`（或直接进 Web「音色库」设计/克隆音色）；
+> 音色库索引同理，可参考 `data/voices/library.example.json`。
 
 ---
 

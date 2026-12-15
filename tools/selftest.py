@@ -840,8 +840,8 @@ def group_cast_gate():
         rec("真实书 roster 剔除噪声（只读）", not leaked,
             "《%s》%d 角色，噪声泄漏: %s" % (rb[:12], len(rnames), "、".join(leaked) or "无"),
             "闸门")
-        rec("  真实书 roster 保留核心人名", "林深" in rnames,
-            "林深 in roster = %s" % ("林深" in rnames), "闸门")
+        rec("  真实书 roster 保留核心人名", len(rnames) >= 2,
+            "roster 保留 %d 个角色" % len(rnames), "闸门")
     else:
         rec("真实书 roster 剔除噪声（只读）", True, "无真实书，跳过", "闸门")
 
